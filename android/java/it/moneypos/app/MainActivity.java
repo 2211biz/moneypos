@@ -2,6 +2,7 @@ package it.moneypos.app;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -45,7 +46,8 @@ public class MainActivity extends Activity {
       @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
         if (picker != null) picker.onReceiveValue(null);
         picker = cb;
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
         try { startActivityForResult(i, OPEN); return true; }
         catch (ActivityNotFoundException e) { picker = null; return false; }
       }
@@ -92,12 +94,20 @@ public class MainActivity extends Activity {
   @Override protected void onActivityResult(int req, int res, Intent data) {
     super.onActivityResult(req, res, data);
     Uri u = res == RESULT_OK && data != null ? data.getData() : null;
-    if (req == OPEN && picker != null) { picker.onReceiveValue(u == null ? null : new Uri[] { u }); picker = null; }
+    if (req == OPEN && picker != null) { picker.onReceiveValue(res == RESULT_OK ? chosen(data) : null); picker = null; }
     if (req == SAVE) {
       boolean ok = false;
       if (u != null && pending != null) try (OutputStream o = getContentResolver().openOutputStream(u, "wt")) { o.write(pending.getBytes(StandardCharsets.UTF_8)); ok = true; } catch (Exception e) { ok = false; }
       saved(ok);
     }
+  }
+  private static Uri[] chosen(Intent d) {
+    if (d == null) return null;
+    ClipData c = d.getClipData();
+    if (c == null) return d.getData() == null ? null : new Uri[] { d.getData() };
+    Uri[] r = new Uri[c.getItemCount()];
+    for (int i = 0; i < r.length; i++) r[i] = c.getItemAt(i).getUri();
+    return r;
   }
   @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
 }

@@ -16,11 +16,16 @@ export const CATS = [
   { id: 'banca', name: 'Tasse e banca', icon: 'landmark', kind: 'out' },
   { id: 'prelievi', name: 'Prelievi', icon: 'banknote', kind: 'out' },
   { id: 'altro', name: 'Altro', icon: 'circle-ellipsis', kind: 'out' },
+  { id: 'carta', name: 'Carta da dettagliare', icon: 'credit-card', kind: 'out', sys: true },
   { id: 'stipendio', name: 'Stipendio e compensi', icon: 'briefcase', kind: 'in' },
   { id: 'rimborsi', name: 'Rimborsi', icon: 'undo-2', kind: 'in' },
   { id: 'altre-entrate', name: 'Altre entrate', icon: 'coins', kind: 'in' },
   { id: 'giroconti', name: 'Giroconti', icon: 'arrow-left-right', kind: 'both', neutral: true },
+  { id: 'da-associare', name: 'Da associare', icon: 'tags', kind: 'both', sys: true },
 ];
+export const TODO = 'da-associare';
+const FIXED = ['altro', 'altre-entrate', 'giroconti', 'carta', TODO];
+export const isFixed = id => FIXED.includes(id);
 
 // ---------- date ----------
 const pad = n => String(n).padStart(2, '0');
@@ -102,7 +107,7 @@ export function postRecurring(st, now) {
   for (const r of st.rec) {
     if (r.paused) continue;
     for (const d of occurrences(r, r.last, now)) {
-      const same = st.mv.find(m => !m.rec && m.amt === r.amt && Math.abs(dayDiff(m.date, d)) <= 4);
+      const same = st.mv.find(m => !m.rec && !m.card && m.amt === r.amt && Math.abs(dayDiff(m.date, d)) <= 4);
       if (same) same.rec = r.id;
       else { st.mv.push({ id: uid(), date: d, amt: r.amt, desc: r.desc, cat: r.cat, src: 'rec', rec: r.id }); n++; }
     }
@@ -115,31 +120,42 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 
 // ---------- calcoli ----------
 export const neutralSet = st => new Set(st.cats.filter(c => c.neutral).map(c => c.id));
-export function totals(st, prefix) {
-  const skip = neutralSet(st), r = { in: 0, out: 0, by: {}, inBy: {}, n: 0 };
+// Importo che conta davvero. L'addebito mensile della carta vale solo per la parte non dettagliata:
+// addebito meno somma delle spese del suo estratto. Così non si conta nulla due volte e non si perde nulla.
+export function effective(st) {
+  const sum = {};
+  for (const m of st.mv) if (m.stm) sum[m.stm] = (sum[m.stm] || 0) + m.amt;
+  return m => m.card ? m.amt - (sum[m.card] || 0) : m.amt;
+}
+export function totals(st, prefix, filter) {
+  const skip = neutralSet(st), eff = effective(st), r = { in: 0, out: 0, by: {}, inBy: {}, tag: {}, untagged: 0, n: 0 };
   for (const m of st.mv) {
-    if (!m.date.startsWith(prefix) || skip.has(m.cat)) continue;
+    if (!m.date.startsWith(prefix) || skip.has(m.cat) || (filter && !filter(m))) continue;
+    const a = eff(m); if (!a) continue;
     r.n++;
-    if (m.amt >= 0) { r.in += m.amt; r.inBy[m.cat] = (r.inBy[m.cat] || 0) + m.amt; }
-    else { r.out -= m.amt; r.by[m.cat] = (r.by[m.cat] || 0) - m.amt; }
+    if (a >= 0) { r.in += a; r.inBy[m.cat] = (r.inBy[m.cat] || 0) + a; }
+    else {
+      r.out -= a; r.by[m.cat] = (r.by[m.cat] || 0) - a;
+      if (m.tags?.length) for (const t of m.tags) r.tag[t] = (r.tag[t] || 0) - a; else r.untagged -= a;
+    }
   }
   return r;
 }
 export function balance(st) {
-  const skip = neutralSet(st);
-  return st.mv.reduce((s, m) => skip.has(m.cat) ? s : s + m.amt, st.opening || 0);
+  const skip = neutralSet(st), eff = effective(st);
+  return st.mv.reduce((s, m) => skip.has(m.cat) ? s : s + eff(m), st.opening || 0);
 }
 export function cumulative(st, ym) {
-  const n = daysIn(+ym.slice(0, 4), +ym.slice(5, 7)), day = Array(n).fill(0), skip = neutralSet(st);
-  for (const m of st.mv) if (m.amt < 0 && m.date.startsWith(ym) && !skip.has(m.cat)) day[+m.date.slice(8) - 1] -= m.amt;
+  const n = daysIn(+ym.slice(0, 4), +ym.slice(5, 7)), day = Array(n).fill(0), skip = neutralSet(st), eff = effective(st);
+  for (const m of st.mv) if (m.date.startsWith(ym) && !skip.has(m.cat)) { const a = eff(m); if (a < 0) day[+m.date.slice(8) - 1] -= a; }
   let s = 0; return day.map(v => (s += v));
 }
 
 // ---------- categorie automatiche ----------
 const RULES = [
-  ['giroconti', /giroconto|trasferimento tra (i )?(propri )?conti|ricarica (carta )?prepagata|top-?up|addebito (saldo )?carta di credito|saldo carta/],
+  ['giroconti', /giroconto|trasferimento tra (i )?(propri )?conti|ricarica (carta )?prepagata|top-?up/],
   ['prelievi', /prelievo|prelevamento|\batm\b|bancomat contanti|cash withdrawal/],
-  ['banca', /commission|canone (mensile )?(conto|carta)|imposta|bollo|f24|agenzia (delle )?entrate|\binps\b|\btari\b|\bimu\b|pagopa|interessi passivi|spese (tenuta|conto)|competenze/],
+  ['banca', /commission|canone (mensile )?(conto|carta)|imposta|bollo|f24|agenzia (delle )?entrate|\binps\b|\btari\b|\bimu\b|pagopa|interessi passivi|spese (tenuta|conto)|competenze|quota annua/],
   ['abbonamenti', /netflix|spotify|disney ?(plus|\+)|prime video|amazon prime|dazn|now ?tv|\bsky\b|youtube premium|apple\.com|icloud|google (one|storage)|audible|playstation plus|xbox game|chatgpt|openai|anthropic|claude|adobe|canva|patreon/],
   ['bollette', /\benel\b|servizio elettrico|\beni\b.*(plenitude|gas|luce)|plenitude|\ba2a\b|\bacea\b|\biren\b|\bhera\b|edison|sorgenia|illumia|\bengie\b|octopus energy|italgas|telecom|\btim\b|vodafone|wind ?tre|fastweb|iliad|ho\.? ?mobile|kena|tiscali|bolletta|luce e gas|acquedotto/],
   ['casa', /affitto|locazione|mutuo|condominio|ikea|leroy merlin|\bobi\b|brico|castorama|maisons du monde|mondo convenienza/],
@@ -148,7 +164,7 @@ const RULES = [
   ['trasporti', /carburant|benzina|distributore|\bq8\b|\bip\b|\besso\b|tamoil|\beni\b|agip|\bapi\b|shell|autostrad|telepass|parcheggi|parking|easypark|\batac\b|\batm milano|\banm\b|\bgtt\b|cotral|\btaxi\b|\buber\b|free ?now|\bbolt\b|\blime\b|enjoy|officina|gommist|revisione auto|bollo auto|assicurazione auto/],
   ['viaggi', /trenitalia|\bitalo\b|ryanair|easyjet|wizz|ita airways|lufthansa|vueling|booking|airbnb|expedia|hotel|albergo|b&b|flixbus|edreams|trainline/],
   ['salute', /farmacia|parafarmacia|dentist|medic|ospedale|\basl\b|ambulatorio|clinica|ottica|laboratorio analisi|fisioterap|ticket sanitario/],
-  ['svago', /cinema|\buci\b|the space|teatro|museo|ticketone|ticketmaster|vivaticket|steam|nintendo|playstation|xbox|epic games|palestra|fitness|golf|piscina|libreria|feltrinelli|mondadori|concerto/],
+  ['svago', /cinema|\buci\b|the space|teatro|museo|ticketone|ticketmast|vivaticket|steam|nintendo|playstation|xbox|epic games|palestra|fitness|golf|piscina|libreria|feltrinelli|mondadori|concerto/],
   ['regali', /regalo|fiorist|fiori\b|gioielleria|donazione/],
   ['shopping', /amazon|zalando|\bebay\b|shein|temu|vinted|\bzara\b|\bh ?& ?m\b|uniqlo|ovs|decathlon|mediaworld|unieuro|euronics|trony|apple store|primark|sephora|tigota|acqua ?& ?sapone|\bkiko\b|aliexpress|tabacc/],
 ];
@@ -158,31 +174,182 @@ const RULES_IN = [
   ['rimborsi', /rimborso|storno|refund|riaccredito|cashback|\breso\b/],
 ];
 export const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-const NOISE = /\b(pagamento|pagamenti|pos|carta|carte|n|nr|num|del|di|da|a|in|al|alle|ore|presso|c\/o|su|con|per|eur|euro|operazione|acquisto|acquisti|contactless|nfc|debito|credito|visa|mastercard|maestro|bancomat|pagobancomat|circuito|internazionale|nazionale|addebito|diretto|sdd|sepa|core|disposizione|bonifico|ita|it|italia|srl|spa|s\.r\.l|s\.p\.a|sas|snc|date|data|valuta|cod|rif|mandato|creditore|id)\b/g;
-export function merchantKey(desc) {
-  return norm(desc).replace(/[*x]{2,}\d*/g, ' ').replace(/\S*\d\S*/g, ' ').replace(NOISE, ' ').replace(/[^a-z& ]/g, ' ').split(/\s+/).filter(w => w.length > 1).slice(0, 2).join(' ');
+// Addebito mensile della carta di credito sul conto
+const CARD = /\bnexi\b|carta ?si\b|american express|\bamex\b|carta (di )?credito|saldo carta|estratto conto carta/;
+// Proposte: si mostrano, ma decide sempre l'utente.
+const HINTS = [
+  ['ristoranti', /mensa|ristoraz|catering|buffet|food|grill|gelat|\bcafe/],
+  ['svago', /sisal|lottomatica|snai|goldbet|bet365|eurobet|scommess|lotter|giochi|games?\b|sport/],
+  ['alimentari', /nespresso|market|mercato|\bfrutt|forno|salumeria|enoteca/],
+  ['abbonamenti', /itunes|render\.com|github|hosting|aruba|cloud|register\.it|subscription|premium|vpn/],
+  ['trasporti', /\bcar\b|autolavaggio|metro\b|garage|mobilit|stazione di servizio|petrol|fuel|assicuraz/],
+  ['salute', /studio medico|sanit|parafarm|poliambul|odontoi|veterinari/],
+  ['casa', /ferramenta|arredament|casalinghi|idraulic|elettricist/],
+  ['shopping', /store|shop|boutique|calzatur|abbigliament|outlet/],
+  ['viaggi', /\bair|aeroport|autonolegg|rent|ferry|traghett|resort|b ?& ?b/],
+];
+const WALLET = /^(paypal|satispay|sumup|zettle|izettle|klarna|scalapay|stripe|mooney|postepay)$/;
+const COMMON = /^(bar|ristorante|pizzeria|trattoria|osteria|caffe|supermercato|supermercati|farmacia|hotel|albergo|tabacchi|tabaccheria|panificio|macelleria|autofficina|officina|studio|centro|negozio|market|stazione|servizio|distributore|gelateria|pasticceria|parrucchiere|edicola|libreria|parcheggio|san|santa|roma|milano|napoli|torino|il|la|lo|le|gli|dei|delle|the)$/;
+const NOISE = /\b(pagamento|pagamenti|pos|carta|carte|n|nr|num|del|di|da|a|in|al|alle|ore|presso|c\/o|su|con|per|eur|euro|valuta|paese|paesi|ue|extra|operazione|acquisto|acquisti|contactless|nfc|debito|credito|visa|mastercard|maestro|bancomat|pagobancomat|circuito|internazionale|nazionale|addebito|diretto|sdd|rid|sepa|core|disposizione|bonifico|bonifici|istantaneo|favore|vostro|beneficiario|ordinante|entrata|uscita|ricevuto|ita|it|italia|srl|spa|s\.r\.l|s\.p\.a|sas|snc|date|data|cod|rif|mandato|creditore|id)\b/g;
+
+// Chi c'è dall'altra parte? { name, how }: 'pos' = nome del negozio, 'bon' = bonifico, '' = testo generico
+export function payee(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim(); let m;
+  // "… C/O F01289 NOME NEGOZIO CARTA N. 4163… - CIRCUITO VISA"
+  if ((m = s.match(/(?:^|\s)C\/O\s+(.+?)(?=\s+-?\s*(?:CARTA|CIRCUITO)\b|$)/i))) {
+    const name = m[1].replace(/^(?:[A-Z]{1,2}\d{3,}|\d{5,})\s+(?=\S)/i, '').trim();
+    if (/[a-z]{2}/i.test(name)) return { name, how: 'pos' };
+  }
+  if (/\bbonific/i.test(s)) {
+    m = s.match(/(?:a favore di|a favore|a vostro favore (?:di|da)|beneficiario|ordinante|benef\.|disposto da|ricevuto da)\s*:?\s+(.+?)(?=\s+(?:causale|iban|c\.?r\.?o\.?|trn|rif\.?|note|valuta|importo|cod\.?|bic|data|per)\b|$)/i);
+    return { name: m ? m[1] : s, how: 'bon' };
+  }
+  return { name: s, how: '' };
 }
-export function guessCat(st, desc, amt) {
-  const k = merchantKey(desc), learned = k && st.learned[(amt < 0 ? '-' : '+') + k];
+const keys = new Map();
+export function merchantKey(raw) {
+  const s = String(raw || ''); let k = keys.get(s); if (k != null) return k;
+  const w = norm(payee(s).name).replace(/commissione di conversione.*/, ' ').replace(/[*x]{2,}\d*/g, ' ').replace(NOISE, ' ')
+    .split(/[^a-z0-9&]+/).filter(t => t.length > 1 && !/^\d+$/.test(t) && !/\d{3}/.test(t) && !/^(it|com|www)$/.test(t));
+  const u = [];
+  // Bastano due parole distintive; quelle comuni ("ristorante pizzeria…") non contano, per non unire negozi diversi.
+  let n = 0; for (const x of new Set(w)) { u.push(x); if (!COMMON.test(x) && !WALLET.test(x) && ++n === 2) break; }
+  k = u.join(' ');
+  if (keys.size > 20000) keys.clear(); keys.set(s, k); return k;
+}
+// Descrizioni che possono nascondere spese diverse: niente regole automatiche.
+export function isVague(raw) {
+  const k = merchantKey(raw);
+  return !k || WALLET.test(k) || payee(raw).how === 'bon' || /\bassegn|\bversament|prelev|prelievo/.test(norm(raw));
+}
+const sign = amt => amt < 0 ? '-' : '+';
+export const ruleKey = (raw, amt) => { const k = merchantKey(raw); return k && sign(amt) + k; };
+export function guessCat(st, raw, amt, isCard) {
+  const learned = st.learned[ruleKey(raw, amt)];
   if (learned && st.cats.some(c => c.id === learned)) return learned;
-  const t = norm(desc);
+  const p = payee(raw), t = norm(p.how === 'pos' ? p.name : raw).replace(/commissione di conversione.*/, '');
+  if (amt < 0 && !isCard && p.how !== 'pos' && CARD.test(t)) return 'carta';
   for (const [cat, re] of amt < 0 ? RULES : RULES_IN) if (re.test(t) && st.cats.some(c => c.id === cat)) return cat;
-  return amt < 0 ? 'altro' : 'altre-entrate';
+  return TODO;
+}
+export function hint(st, raw, amt) {
+  const k = merchantKey(raw), sg = sign(amt); if (!k || amt >= 0) return null;
+  const first = k.split(' ').find(w => !WALLET.test(w)) || '';
+  if (first.length >= 5) for (const [r, c] of Object.entries(st.learned)) {
+    const f = r.slice(1).split(' ').find(w => !WALLET.test(w)) || '';
+    if (r[0] === sg && (f === first || (f.length >= 8 && first.length >= 8 && (f.startsWith(first) || first.startsWith(f)))) && st.cats.some(x => x.id === c)) return c;
+  }
+  const t = norm(payee(raw).name); for (const [c, re] of HINTS) if (re.test(t) && st.cats.some(x => x.id === c)) return c;
+  return null;
 }
 // Toglie i preamboli bancari dalla descrizione; l'originale resta salvato in "raw".
 export function cleanDesc(raw) {
-  const s = String(raw || '').replace(/\s+/g, ' ').trim();
-  let t = s
+  const s = String(raw || '').replace(/\s+/g, ' ').trim(), p = payee(s);
+  let t = (p.how === 'pos' ? p.name : s)
+    .replace(/\s*commissione di conversione applicata.*$/i, '')
     .replace(/^(pagamento|acquisto|operazione|transazione)\s+(tramite\s+)?(pos|carta|con carta|contactless|e-?commerce|internet)?\s*/i, '')
     .replace(/\b(carta|card)\s*(n\.?|nr\.?|num\.?)?\s*[*x\d]{4,}\S*/gi, '')
     .replace(/\b(del|in data|data operazione|data)\s+\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?/gi, '')
     .replace(/\b(alle )?ore\s+\d{1,2}[:.]\d{2}/gi, '')
     .replace(/^\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\s+(\d{1,2}[:.]\d{2}\s+)?/, '')
     .replace(/^(presso|c\/o|a favore di|-|:)\s*/i, '')
+    .replace(/^(paypal .*?)\d{9,}$/i, '$1')
     .replace(/\s+/g, ' ').replace(/^[\s\-:,]+|[\s\-:,]+$/g, '');
   if (t.replace(/[^a-z]/gi, '').length < 3) t = s;
   if (t === t.toUpperCase()) t = t.toLowerCase().replace(/(^|[\s'./-])([a-zà-ù])/g, (_, a, b) => a + b.toUpperCase());
   return t.slice(0, 80);
+}
+
+// ---------- gruppi: tutti i movimenti con la stessa controparte ----------
+export const groupKey = m => sign(m.amt) + (merchantKey(m.raw || m.desc) || '~' + norm(m.desc).trim().slice(0, 40));
+export function groups(st, keep = m => m.cat === TODO) {
+  const g = new Map(), eff = effective(st);
+  for (const m of st.mv) {
+    if (!keep(m)) continue;
+    const k = groupKey(m); let x = g.get(k);
+    if (!x) g.set(k, x = { k, ids: [], sum: 0, last: '', name: '', vague: false, src: '' });
+    x.ids.push(m.id); x.sum += eff(m);
+    if (m.date >= x.last) { x.last = m.date; x.name = m.desc || 'Senza descrizione'; x.src = m.raw || m.desc; }
+  }
+  for (const x of g.values()) { x.n = x.ids.length; x.vague = isVague(x.src); x.hint = x.vague ? null : hint(st, x.src, x.k[0] === '-' ? -1 : 1); }
+  return [...g.values()];
+}
+// Quanta spesa ha già una categoria scelta (0..1)
+export function coverage(st) {
+  const skip = neutralSet(st), eff = effective(st); let all = 0, todo = 0;
+  for (const m of st.mv) { const a = eff(m); if (a >= 0 || skip.has(m.cat)) continue; all -= a; if (m.cat === TODO) todo -= a; }
+  return all ? 1 - todo / all : 1;
+}
+export function assign(st, ids, { cat, tags = [], remember, key }) {
+  const s = new Set(ids);
+  for (const m of st.mv) if (s.has(m.id)) { if (cat) m.cat = cat; if (tags.length) m.tags = addTags(m.tags, tags); }
+  if (remember && key && key[1] !== '~') { if (cat) st.learned[key] = cat; if (tags.length) st.autotag[key] = addTags(st.autotag[key], tags); }
+}
+
+// ---------- tag ----------
+export const cleanTag = s => String(s || '').replace(/^[#\s]+/, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+export const addTags = (a = [], b = []) => { const o = [...a]; for (const t of b) if (t && !o.some(x => norm(x) === norm(t))) o.push(t); return o; };
+export function tagList(st) {
+  const r = new Map(); for (const m of st.mv) for (const t of m.tags || []) { const x = r.get(t) || { t, n: 0, last: '' }; x.n++; if (m.date > x.last) x.last = m.date; r.set(t, x); }
+  for (const l of Object.values(st.autotag)) for (const t of l) if (!r.has(t)) r.set(t, { t, n: 0, last: '' });
+  return [...r.values()].sort((a, b) => a.last < b.last ? 1 : a.last > b.last ? -1 : a.t.localeCompare(b.t));
+}
+export function renameTag(st, from, to) { // to = '' elimina
+  const f = l => addTags([], l.map(t => t === from ? to : t));
+  for (const m of st.mv) if (m.tags?.includes(from)) { m.tags = f(m.tags); if (!m.tags.length) delete m.tags; }
+  for (const k in st.autotag) { st.autotag[k] = f(st.autotag[k]); if (!st.autotag[k].length) delete st.autotag[k]; }
+}
+
+// ---------- carta di credito ----------
+// Riconosce l'estratto Nexi/CartaSi. Nel PDF le spese sono positive e gli accrediti negativi.
+export function cardStatement(lines) {
+  const tx = lines.map(l => l.items.map(i => i.s.trim()).join(' ')), all = norm(tx.join('\n'));
+  if (!/nexi|cartasi/.test(all) || !/carta numero|estratto conto/.test(all) || !/dettaglio dei suoi movimenti|saranno addebitat|totale addebito/.test(all)) return null;
+  const amount = re => { for (const t of tx) if (re.test(norm(t))) { const m = t.match(/(-?\d{1,3}(?:\.\d{3})*,\d{2}-?)\s*$/); if (m) return parseAmount(m[1]); } return null; };
+  const total = amount(/totale addebito sul suo/) ?? amount(/saranno addebitat/);
+  let due = null; const i = tx.findIndex(t => /saranno addebitat/i.test(t));
+  if (i >= 0) for (const t of tx.slice(i, i + 4)) { const m = t.match(/in data\s+(\d{1,2}[ /.-]\S+[ /.-]\d{2,4})/i); if (m) { due = parseDate(m[1]); break; } }
+  const card = (tx.join('\n').match(/carta numero[ *x]*(\d{4})\b/i) || [])[1] || '';
+  const closes = [...tx.join('\n').matchAll(/debito residuo al\s+(\d{2}\/\d{2}\/\d{4})/gi)].map(m => parseDate(m[1])).filter(Boolean).pop() || null;
+  const moves = pdfToMoves(lines, true).filter(m => !/^(debito residuo|totale)/i.test(m.raw));
+  const last = moves.reduce((d, m) => m.date > d ? m.date : d, ''), stamp = amount(/^imposta di bollo/);
+  if (stamp) moves.push({ date: closes || last || due, amt: -stamp, raw: 'Imposta di bollo estratto carta' });
+  if (!moves.length) return null;
+  const sum = -moves.reduce((s, m) => s + m.amt, 0);
+  return { card, due, total: total ?? sum, sum, last: closes || last, moves };
+}
+export const stmId = s => `c-${s.card || 'x'}-${s.due || s.last}`;
+export const debitOf = (st, id) => st.mv.find(m => m.card === id);
+// Cerca sul conto l'addebito di ogni estratto non ancora abbinato.
+export function linkStatements(st) {
+  let n = 0;
+  for (const s of st.stm) {
+    if (debitOf(st, s.id)) continue;
+    const c = st.mv.filter(m => !m.card && !m.stm && m.src !== 'card' && m.amt === -s.total && (s.due ? Math.abs(dayDiff(m.date, s.due)) <= 10 : dayDiff(m.date, s.last) >= 0 && dayDiff(m.date, s.last) <= 60));
+    const near = m => (m.cat === 'carta' ? 0 : 100) + Math.abs(dayDiff(m.date, s.due || s.last)), d = c.sort((a, b) => near(a) - near(b))[0];
+    if (d) { d.card = s.id; d.cat = 'carta'; n++; }
+  }
+  return n;
+}
+export function addStatement(st, s, rows) {
+  const id = stmId(s); let n = 0;
+  if (!st.stm.some(x => x.id === id)) st.stm.push({ id, card: s.card || '', due: s.due || null, last: s.last, total: s.total });
+  for (const r of rows) {
+    if (r.on) { st.mv.push(newMove(r, 'card', id)); n++; }
+    else if (r.dupId) { const m = st.mv.find(m => m.id === r.dupId); if (m && !m.stm && !m.card) m.stm = id; } // già scritta a mano: fa parte dell'estratto
+  }
+  linkStatements(st); return n;
+}
+export function removeStatement(st, id) {
+  st.mv = st.mv.filter(m => !(m.stm === id && m.src === 'card'));
+  for (const m of st.mv) { if (m.stm === id) delete m.stm; if (m.card === id) delete m.card; }
+  st.stm = st.stm.filter(s => s.id !== id);
+}
+export const newMove = (r, src, stm) => ({ id: uid(), date: r.date, amt: r.amt, desc: r.desc, raw: r.raw, cat: r.cat, src, ...(r.tags?.length ? { tags: r.tags } : {}), ...(stm ? { stm } : {}) });
+export function prepareRows(st, moves, isCard) {
+  const rows = markDuplicates(st.mv.filter(m => isCard ? m.src !== 'imp' && !m.card : m.src !== 'card' && !m.stm), moves.map((m, i) => ({ i, date: m.date, amt: m.amt, raw: m.raw, desc: cleanDesc(m.raw), cat: guessCat(st, m.raw, m.amt, isCard), tags: [...(st.autotag[ruleKey(m.raw, m.amt)] || [])] })));
+  for (const r of rows) r.on = !r.dup;
+  return rows.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.i - b.i);
 }
 
 // ---------- estratto conto: tabelle (CSV, Excel) ----------
@@ -271,7 +438,7 @@ export function rowsToMoves(rows, header, map) {
 // lines: [{items:[{x, r, s}]}] in ordine di lettura (x = inizio, r = fine, s = testo)
 const AMT = /^[+\-−–]?\s?€?\s?\d{1,3}(?:\.\d{3})*,\d{2}\s?€?[+\-−–]?$|^[+\-−–]?\d+,\d{2}[+\-−–]?$/;
 const DATE = /^\d{1,2}[/.-]\d{1,2}[/.-](\d{4}|\d{2})$/;
-export function pdfToMoves(lines) {
+export function pdfToMoves(lines, isCard) {
   let cols = null; const out = []; let cur = null;
   for (const ln of lines) {
     // spezza "01/12/2026 03/12/2026 testo" in pezzi separati
@@ -292,7 +459,7 @@ export function pdfToMoves(lines) {
     if (DATE.test(it[0].s) && parseDate(it[0].s)) {
       const date = parseDate(it[0].s);
       let k = 1; while (k < it.length && DATE.test(it[k].s)) k++;
-      const amts = it.slice(k).filter(x => AMT.test(x.s)), text = it.slice(k).filter(x => !AMT.test(x.s)).map(x => x.s).join(' ');
+      const amts = it.slice(k).filter(x => AMT.test(x.s)), text = it.slice(k).filter(x => !AMT.test(x.s) && !(isCard && amts[0] && x.x > amts[0].x)).map(x => x.s).join(' ');
       cur = null;
       if (!amts.length) continue;
       const near = x => {
@@ -304,6 +471,7 @@ export function pdfToMoves(lines) {
       if (!pick) { pick = amts[0]; }
       let amt = parseAmount(pick.s), signed = /[+\-−–]/.test(pick.s);
       if (!amt || /^saldo|totale/i.test(text)) continue;
+      if (isCard) { amt = -amt; signed = true; kind = null; }
       if (!signed && kind === 'o') { amt = -Math.abs(amt); signed = true; }
       if (!signed && kind === 'i') { amt = Math.abs(amt); signed = true; }
       cur = { date, amt, raw: text, unsigned: !signed, x: it[k] ? it[k].x : 0, n: 0 };
@@ -328,31 +496,49 @@ export function markDuplicates(existing, rows) {
     }
   };
   pass((m, r) => m.date === r.date && m.raw && key(m.raw) === key(r.raw), 'sure');
-  pass((m, r) => m.src === 'imp' ? m.date === r.date : Math.abs(dayDiff(m.date, r.date)) <= 4, 'maybe');
+  pass((m, r) => m.src === 'imp' || m.src === 'card' ? m.date === r.date && m.src === 'imp' : Math.abs(dayDiff(m.date, r.date)) <= 4, 'maybe');
   return rows;
 }
 
 // ---------- backup ----------
-export function blank() { return { v: 1, mv: [], rec: [], cats: CATS.map(c => ({ ...c })), budgets: {}, learned: {}, opening: 0, lastBackup: null }; }
+export function blank() { return { v: 2, mv: [], rec: [], stm: [], autotag: {}, cats: CATS.map(c => ({ ...c })), budgets: {}, learned: {}, opening: 0, lastBackup: null }; }
 export function validate(o) {
   if (!o || typeof o !== 'object' || !Array.isArray(o.mv) || !Array.isArray(o.cats)) return null;
   const st = blank(), okD = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d), S = v => String(v ?? '');
-  st.cats = o.cats.filter(c => c && c.id && c.name).map(c => ({ id: S(c.id), name: S(c.name), icon: S(c.icon), kind: ['in', 'out', 'both'].includes(c.kind) ? c.kind : 'out', ...(c.neutral ? { neutral: true } : {}) }));
-  for (const c of CATS) if (['altro', 'altre-entrate', 'giroconti'].includes(c.id) && !st.cats.some(x => x.id === c.id)) st.cats.push({ ...c });
+  st.cats = o.cats.filter(c => c && c.id && c.name).map(c => ({ id: S(c.id), name: S(c.name), icon: S(c.icon), kind: ['in', 'out', 'both'].includes(c.kind) ? c.kind : 'out', ...(c.neutral ? { neutral: true } : {}), ...(c.sys ? { sys: true } : {}) }));
+  for (const c of CATS) if (isFixed(c.id) && !st.cats.some(x => x.id === c.id)) st.cats.push({ ...c });
   const ids = new Set(st.cats.map(c => c.id)), cat = (c, a) => ids.has(c) ? c : a < 0 ? 'altro' : 'altre-entrate';
-  st.mv = o.mv.filter(m => m && okD(m.date) && Number.isInteger(m.amt)).map(m => ({ id: S(m.id) || uid(), date: m.date, amt: m.amt, desc: S(m.desc), cat: cat(m.cat, m.amt), src: S(m.src) || 'man', ...(m.raw ? { raw: S(m.raw) } : {}), ...(m.rec ? { rec: S(m.rec) } : {}) }));
+  st.mv = o.mv.filter(m => m && okD(m.date) && Number.isInteger(m.amt)).map(m => ({ id: S(m.id) || uid(), date: m.date, amt: m.amt, desc: S(m.desc), cat: cat(m.cat, m.amt), src: S(m.src) || 'man', ...(m.raw ? { raw: S(m.raw) } : {}), ...(m.rec ? { rec: S(m.rec) } : {}), ...(m.stm ? { stm: S(m.stm) } : {}), ...(m.card ? { card: S(m.card) } : {}), ...(Array.isArray(m.tags) && m.tags.length ? { tags: addTags([], m.tags.map(cleanTag)) } : {}) }));
+  st.stm = (Array.isArray(o.stm) ? o.stm : []).filter(s => s && s.id && Number.isInteger(s.total)).map(s => ({ id: S(s.id), card: S(s.card), due: okD(s.due) ? s.due : null, last: okD(s.last) ? s.last : null, total: s.total }));
+  for (const [k, v] of Object.entries(o.autotag || {})) if (Array.isArray(v) && v.length) st.autotag[k] = addTags([], v.map(cleanTag));
   st.rec = (Array.isArray(o.rec) ? o.rec : []).filter(r => r && okD(r.start) && Number.isInteger(r.amt) && FREQ[r.freq]).map(r => ({ id: S(r.id) || uid(), desc: S(r.desc), amt: r.amt, cat: cat(r.cat, r.amt), freq: r.freq, start: r.start, end: okD(r.end) ? r.end : null, last: okD(r.last) ? r.last : null, paused: !!r.paused }));
   for (const [k, v] of Object.entries(o.budgets || {})) if (ids.has(k) && Number.isInteger(v) && v > 0) st.budgets[k] = v;
   for (const [k, v] of Object.entries(o.learned || {})) if (ids.has(v)) st.learned[k] = v;
   st.opening = Number.isInteger(o.opening) ? o.opening : 0;
   st.lastBackup = okD(o.lastBackup) ? o.lastBackup : null;
   if (o.demo === true) st.demo = true;
+  if (!(o.v >= 2)) migrate(st);
   return st;
+}
+// Dalla versione 1: descrizioni più leggibili e "Altro" automatico spostato in "Da associare".
+function migrate(st) {
+  const NOISE1 = /\b(pagamento|pagamenti|pos|carta|carte|n|nr|num|del|di|da|a|in|al|alle|ore|presso|c\/o|su|con|per|eur|euro|operazione|acquisto|acquisti|contactless|nfc|debito|credito|visa|mastercard|maestro|bancomat|pagobancomat|circuito|internazionale|nazionale|addebito|diretto|sdd|sepa|core|disposizione|bonifico|ita|it|italia|srl|spa|s\.r\.l|s\.p\.a|sas|snc|date|data|valuta|cod|rif|mandato|creditore|id)\b/g;
+  const key1 = d => norm(d).replace(/[*x]{2,}\d*/g, ' ').replace(/\S*\d\S*/g, ' ').replace(NOISE1, ' ').replace(/[^a-z& ]/g, ' ').split(/\s+/).filter(w => w.length > 1).slice(0, 2).join(' ');
+  // Una vecchia regola resta solo se indicava un solo esercente.
+  const old = st.learned, seen = {}; st.learned = {};
+  for (const m of st.mv) { const t = m.raw || m.desc, k = sign(m.amt) + key1(t); if (old[k]) (seen[k] ||= new Set()).add(isVague(t) ? '' : ruleKey(t, m.amt)); }
+  for (const k in seen) if (seen[k].size === 1) { const [n] = seen[k]; if (n) st.learned[n] = old[k]; }
+  for (const m of st.mv) {
+    if (m.src !== 'imp' || !m.raw) continue;
+    if (['altro', 'altre-entrate'].includes(m.cat)) m.cat = guessCat(st, m.raw, m.amt);
+    else if (m.cat === 'giroconti' && m.amt < 0 && guessCat(st, m.raw, m.amt) === 'carta') m.cat = 'carta';
+    if (norm(m.raw).replace(/\s+/g, ' ').includes(' c/o ') && payee(m.raw).how === 'pos' && /pagament|c\/o/i.test(m.desc)) m.desc = cleanDesc(m.raw);
+  }
 }
 export function toCSV(st) {
   const q = s => { s = String(s); if (/^[=+\-@\t]/.test(s)) s = "'" + s; return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const name = Object.fromEntries(st.cats.map(c => [c.id, c.name]));
-  return '\ufeff' + ['Data;Descrizione;Categoria;Importo', ...st.mv.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(m => [m.date.split('-').reverse().join('/'), q(m.desc), q(name[m.cat] || ''), (m.amt / 100).toFixed(2).replace('.', ',')].join(';'))].join('\r\n');
+  const eff = effective(st), name = Object.fromEntries(st.cats.map(c => [c.id, c.name]));
+  return '\ufeff' + ['Data;Descrizione;Categoria;Tag;Importo', ...st.mv.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(m => [m.date.split('-').reverse().join('/'), q(m.desc), q(name[m.cat] || ''), q((m.tags || []).join(', ')), (eff(m) / 100).toFixed(2).replace('.', ',')].join(';'))].join('\r\n');
 }
 
 // ---------- dati di esempio ----------
@@ -376,6 +562,20 @@ export function demo(now) {
     { id: uid(), desc: 'Netflix', amt: -1399, cat: 'abbonamenti', freq: 'm1', start: s.slice(0, 8) + '14', end: null, last: null },
     { id: uid(), desc: 'Palestra', amt: -3900, cat: 'svago', freq: 'm1', start: s.slice(0, 8) + '03', end: null, last: null },
   ];
+  const imp = (date, amt, raw, x = {}) => { if (date <= now) st.mv.push({ id: uid(), date, amt, desc: cleanDesc(raw), raw, cat: guessCat(st, raw, amt), src: 'imp', ...x }); };
+  for (let b = 5; b >= 0; b--) {
+    const p = addMonths(ym + '-01', -b).slice(0, 7);
+    for (const d of ['04', '09', '15', '22']) imp(`${p}-${d}`, -640, 'Pagamenti paesi UE IN ITALIA A ROMA Valuta EUR Paese Italia C/O F01111 MENSA UFFICI CARTA N. 400000******0000 - CIRCUITO VISA');
+    imp(`${p}-12`, -1850, 'Pagamenti paesi UE IN ITALIA A ROMA Valuta EUR Paese Italia C/O F02222 LA BOTTEGA CARTA N. 400000******0000 - CIRCUITO VISA');
+    imp(`${p}-19`, -3000, 'BONIFICO A FAVORE DI LUCA BIANCHI CAUSALE CENA');
+    if (b > 1) imp(`${p}-15`, -21400 - b * 1130, 'ADDEBITO DIRETTO SDD NEXI PAYMENTS SPA');
+  }
+  const pm = addMonths(ym + '-01', -1).slice(0, 7), sm = { card: '0000', due: ym + '-15', last: pm + '-28', total: 21389 };
+  if (sm.due <= now) {
+    imp(sm.due, -21389, 'ADDEBITO DIRETTO SDD NEXI PAYMENTS SPA');
+    addStatement(st, sm, prepareRows(st, [['03', 8999, 'Paypal Steam Games'], ['11', 2431, 'Paypal Justeat'], ['17', 3699, 'Paypal Dazn'], ['20', 5990, 'Sky Italia'], ['28', 270, 'Paypal Easypark']].map(([d, a, raw]) => ({ date: `${pm}-${d}`, amt: -a, raw })), true));
+  }
+  for (const m of st.mv) { if (/Q8|Easypark/.test(m.desc)) m.tags = ['Auto']; if (m.cat === 'viaggi') m.tags = ['Weekend']; if (m.cat === 'viaggi' && m.date.slice(0, 7) === ym) m.tags = ['Weekend', 'Sicilia']; }
   st.budgets = { alimentari: 55000, ristoranti: 12000, trasporti: 16000, shopping: 12000, svago: 7000, bollette: 10000 };
   postRecurring(st, now);
   return st;

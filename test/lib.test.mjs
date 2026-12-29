@@ -27,3 +27,39 @@ test('totali, giroconti esclusi, backup', () => {
   const t = L.totals(st, '2026-12'); assert.equal(t.out, 500); assert.equal(t.in, 700); assert.equal(L.balance(st), 1200); assert.equal(L.cumulative(st, '2026-12').at(-1), 500);
   assert.deepEqual(L.totals(L.validate(JSON.parse(JSON.stringify(st))), '2026-12'), t); assert.equal(L.validate({ a: 1 }), null); assert.match(L.toCSV(st), /'=c/);
 });
+const POS = n => `Pagamenti paesi UE DEL 15/12/26 IN ITALIA A ROMA Valuta EUR Paese Italia C/O F01289 ${n} CARTA N. 400000******0000 - CIRCUITO VISA`;
+test('esercenti: nome dopo C/O, negozi diversi restano diversi', () => {
+  assert.equal(L.cleanDesc(POS('MENSA UFFICI')), 'Mensa Uffici'); assert.notEqual(L.merchantKey(POS('MENSA UFFICI')), L.merchantKey(POS('LA BOTTEGA')));
+  assert.notEqual(L.merchantKey('RISTORANTE PIZZERIA DA GINO'), L.merchantKey('RISTORANTE PIZZERIA IL GOLFO')); assert.equal(L.merchantKey('Paypal Steam 35314369001'), L.merchantKey('Paypal Steam 40293577330'));
+  assert.equal(L.merchantKey('BONIFICO A FAVORE DI MARIO ROSSI CAUSALE CENA'), 'mario rossi'); assert.ok(L.isVague('BONIFICO A FAVORE DI MARIO ROSSI') && L.isVague('PAYPAL') && !L.isVague(POS('LA BOTTEGA')));
+});
+test('da associare: gruppi, regola futura, proposta', () => {
+  const st = L.blank(); st.mv = L.prepareRows(st, [1, 2, 3].map(d => ({ date: `2026-12-0${d}`, amt: -600, raw: POS('MENSA UFFICI') })).concat({ date: '2026-12-04', amt: -900, raw: POS('XYZ') }), false).map(r => L.newMove(r, 'imp'));
+  const g = L.groups(st).find(x => x.n === 3); assert.equal(g.hint, 'ristoranti'); assert.equal(g.sum, -1800);
+  L.assign(st, g.ids, { cat: 'alimentari', tags: ['Lavoro'], remember: true, key: g.k }); assert.equal(L.groups(st).length, 1);
+  const r = L.prepareRows(st, [{ date: '2026-12-20', amt: -600, raw: POS('MENSA UFFICI') }], false)[0]; assert.equal(r.cat, 'alimentari'); assert.deepEqual(r.tags, ['Lavoro']);
+});
+test('tag: più tag per spesa, categorie = totale', () => {
+  const st = L.blank(); st.mv = [{ id: '1', date: '2026-12-01', amt: -500, cat: 'casa', desc: 'a', tags: ['A', 'B'] }, { id: '2', date: '2026-12-01', amt: -300, cat: 'svago', desc: 'b' }];
+  const t = L.totals(st, '2026-12'); assert.equal(Object.values(t.by).reduce((a, b) => a + b), t.out); assert.deepEqual(t.tag, { A: 500, B: 500 }); assert.equal(t.untagged, 300);
+  L.renameTag(st, 'A', 'b'); assert.deepEqual(st.mv[0].tags, ['b']); L.renameTag(st, 'b', ''); assert.equal(st.mv[0].tags, undefined);
+});
+const ln = (...a) => ({ items: a.map(([x, s]) => ({ x, r: x + s.length * 4, s })) });
+const PDF = [ln([28, 'Gentile Cliente, di seguito il suo estratto conto Nexi']), ln([150, 'QUESTO MESE LE SARANNO ADDEBITATI'], [390, 'Euro 112,00']), ln([150, 'In data'], [375, '15 Dicembre 2026']), ln([34, 'CARTA NUMERO **** **** **** 1234']),
+  ln([34, '31/10/26'], [77, 'Debito residuo al mese precedente'], [383, '0,00']), ln([77, 'Imposta di bollo'], [384, '2,00']), ln([76, 'TOTALE ADDEBITO SUL SUO C/C'], [377, '112,00']), ln([76, 'Debito residuo al 30/11/2026'], [383, '0,00']), ln([34, 'DETTAGLIO DEI SUOI MOVIMENTI']),
+  ln([34, 'Data'], [75, 'Descrizione'], [339, 'Importo in Euro'], [417, 'Importo in altre valute']), ln([34, '03/11/26'], [75, 'Paypal Steam 35314369001'], [370, '90,00']), ln([34, '05/11/26'], [75, 'Negozio Estero'], [370, '30,00'], [457, '33,00 USD'], [521, '0,89']), ln([34, '20/11/26'], [75, 'Rimborso Negozio'], [370, '-10,00']), ln([75, 'TOTALE SPESE'], [366, '110,00'])];
+test('carta: estratto letto, addebito non contato due volte', () => {
+  const s = L.cardStatement(PDF); assert.deepEqual([s.card, s.due, s.total, s.sum, s.moves.length], ['1234', '2026-12-15', 11200, 11200, 4]); assert.equal(s.moves[1].raw, 'Negozio Estero');
+  for (const first of ['banca', 'carta']) {
+    const st = L.blank(), bank = () => { st.mv.push(...L.prepareRows(st, [{ date: '2026-12-16', amt: -11200, raw: 'ADDEBITO DIRETTO SDD NEXI PAYMENTS' }], false).filter(r => r.on).map(r => L.newMove(r, 'imp'))); L.linkStatements(st); }, card = () => L.addStatement(st, s, L.prepareRows(st, s.moves, true));
+    if (first === 'banca') { bank(); assert.equal(st.mv[0].cat, 'carta'); assert.equal(L.totals(st, '2026-12').by.carta, 11200); card(); } else { card(); bank(); }
+    assert.equal(L.balance(st), -11200); assert.equal(L.totals(st, '2026-12').out, 0); assert.equal(L.totals(st, '2026-11').out - L.totals(st, '2026-11').in, 11200);
+    assert.equal(card(), 0); assert.equal(st.mv.length, 5); // ricaricato: nessun doppione
+    st.mv = st.mv.filter(m => m.raw !== 'Negozio Estero'); assert.equal(L.balance(st), -11200); assert.equal(L.totals(st, '2026-12').by.carta, 3000); // manca una voce: resta da dettagliare
+    const back = L.validate(JSON.parse(JSON.stringify(st))); assert.equal(L.balance(back), -11200); L.removeStatement(back, L.stmId(s)); assert.equal(back.mv.length, 1); assert.equal(L.balance(back), -11200);
+  }
+});
+test('carta: spesa già scritta a mano non raddoppia', () => {
+  const st = L.blank(), s = L.cardStatement(PDF); st.mv = [{ id: 'a', date: '2026-11-03', amt: -9000, desc: 'Steam', cat: 'svago', src: 'man' }, { id: 'b', date: '2026-12-15', amt: -11200, desc: 'nexi', raw: 'NEXI', cat: 'carta', src: 'imp' }];
+  assert.equal(L.addStatement(st, s, L.prepareRows(st, s.moves, true)), 3); assert.equal(L.balance(st), -11200); assert.equal(L.totals(st, '2026-12').out, 0);
+});

@@ -18,7 +18,8 @@ export async function load() {
     try { raw = localStorage.getItem(DB); localStorage.setItem(DB + '-t', '1'); mode = 'ls'; } catch { mode = 'none'; }
   }
   if (!raw) return blank();
-  const st = validate(JSON.parse(raw));
+  const o = JSON.parse(raw), st = validate(o);
+  if (mode === 'idb' && !(o.v >= 2)) try { db.transaction('kv', 'readwrite').objectStore('kv').put(raw, KEY + '-v1'); } catch { /* copia di sicurezza facoltativa */ }
   if (!st) throw new Error('stato illeggibile');
   return st;
 }
