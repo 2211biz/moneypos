@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources><string name="app_name">Mon€yPo$</string><color name="lcd">#0B4647</color><color name="lcd_icon">#0B4647</color>
+<style name="App" parent="@android:style/Theme.Material.Light.NoActionBar"><item name="android:windowBackground">@color/lcd</item><item name="android:statusBarColor">@color/lcd</item><item name="android:navigationBarColor">@color/lcd</item><item name="android:windowLightStatusBar">false</item></style></resources>

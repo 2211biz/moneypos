@@ -1,0 +1,15 @@
+node_modules/
+dist/
+src/icons.js
+*.idsig
+# mai pubblicare: chiave di firma, backup ed estratti conto
+*.jks
+*.keystore
+password.txt
+*chiave*
+moneypos-backup*
+moneypos-movimenti*
+*.csv
+*.xls
+*.xlsx
+*.pdf

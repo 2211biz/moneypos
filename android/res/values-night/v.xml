@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources><color name="lcd">#0A3A3C</color>
+<style name="App" parent="@android:style/Theme.Material.NoActionBar"><item name="android:windowBackground">@color/lcd</item><item name="android:statusBarColor">@color/lcd</item><item name="android:navigationBarColor">@color/lcd</item><item name="android:windowLightStatusBar">false</item></style></resources>

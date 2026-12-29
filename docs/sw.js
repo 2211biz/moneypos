@@ -1,0 +1,4 @@
+const V='moneypos-f70a5d54a1',F=["./","app.js","c-BCEJNWFL.js","c-VHNSBD2M.js","font.woff2","icon-180.png","icon-192.png","icon-512.png","manifest.webmanifest","style.css"];
+addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(F.map(u=>new Request(u,{cache:'reload'})))).then(()=>skipWaiting()))});
+addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('moneypos-')&&x!==V).map(x=>caches.delete(x)))).then(()=>clients.claim()))});
+addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin)return;e.respondWith(caches.match(e.request.mode==='navigate'&&/\/(index\.html)?$/.test(new URL(e.request.url).pathname)?'./':e.request).then(r=>r||fetch(e.request)))});
