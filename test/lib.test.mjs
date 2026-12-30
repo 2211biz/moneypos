@@ -24,7 +24,7 @@ test('doppioni uno a uno', () => {
 });
 test('totali, giroconti esclusi, backup', () => {
   const st = L.blank(); st.opening = 1000; st.mv = [{ id: '1', date: '2026-12-01', amt: -500, cat: 'casa', desc: 'a' }, { id: '2', date: '2026-12-01', amt: -9000, cat: 'giroconti', desc: 'b' }, { id: '3', date: '2026-12-02', amt: 700, cat: 'stipendio', desc: '=c' }];
-  const t = L.totals(st, '2026-12'); assert.equal(t.out, 500); assert.equal(t.in, 700); assert.equal(L.balance(st), 1200); assert.equal(L.cumulative(st, '2026-12').at(-1), 500);
+  const t = L.totals(st, '2026-12'); assert.equal(t.out, 500); assert.equal(t.in, 700); assert.equal(L.balance(st), -7800); assert.equal(L.cumulative(st, '2026-12').at(-1), 500);
   assert.deepEqual(L.totals(L.validate(JSON.parse(JSON.stringify(st))), '2026-12'), t); assert.equal(L.validate({ a: 1 }), null); assert.match(L.toCSV(st), /'=c/);
 });
 const POS = n => `Pagamenti paesi UE DEL 15/12/26 IN ITALIA A ROMA Valuta EUR Paese Italia C/O F01289 ${n} CARTA N. 400000******0000 - CIRCUITO VISA`;
@@ -63,3 +63,26 @@ test('carta: spesa già scritta a mano non raddoppia', () => {
   const st = L.blank(), s = L.cardStatement(PDF); st.mv = [{ id: 'a', date: '2026-11-03', amt: -9000, desc: 'Steam', cat: 'svago', src: 'man' }, { id: 'b', date: '2026-12-15', amt: -11200, desc: 'nexi', raw: 'NEXI', cat: 'carta', src: 'imp' }];
   assert.equal(L.addStatement(st, s, L.prepareRows(st, s.moves, true)), 3); assert.equal(L.balance(st), -11200); assert.equal(L.totals(st, '2026-12').out, 0);
 });
+
+test('saldo: le spese della carta contano solo con l’addebito', () => {
+  const st = L.blank(), s = L.cardStatement(PDF); st.opening = 100000; st.mv = [{ id: 'a', date: '2026-12-01', amt: -1000, desc: 'x', raw: 'X', cat: 'casa', src: 'imp' }];
+  L.addStatement(st, s, L.prepareRows(st, s.moves, true)); assert.equal(L.balance(st), 99000); assert.equal(L.pendingCard(st), 11200); assert.ok(L.totals(st, '2026-11').out > 0);
+  st.mv.push({ id: 'b', date: '2026-12-15', amt: -11200, desc: 'nexi', raw: 'NEXI', cat: 'carta', src: 'imp' }); L.linkStatements(st); assert.equal(L.balance(st), 87800); assert.equal(L.pendingCard(st), 0);
+  const old = L.blank(); L.addStatement(old, s, L.prepareRows(old, s.moves, true)); old.mv.push({ id: 'c', date: '2027-03-01', amt: -5, desc: '', cat: 'casa', src: 'imp' }); assert.equal(L.pendingCard(old), 0); // vecchio estratto senza addebito: non è "in arrivo"
+});
+test('rimborsi: seguono la categoria scelta', () => {
+  const st = L.blank(); st.mv = [{ id: '1', date: '2026-12-01', amt: -8000, cat: 'shopping', desc: 's', src: 'imp' }, { id: '2', date: '2026-12-09', amt: 8000, cat: 'shopping', desc: 's', src: 'imp' }];
+  let t = L.totals(st, '2026-12'); assert.deepEqual([t.out, t.in, t.by.shopping, L.balance(st)], [0, 0, 0, 0]);
+  st.mv[1].cat = 'rimborsi'; t = L.totals(st, '2026-12'); assert.deepEqual([t.out, t.in, L.balance(st)], [8000, 8000, 0]);
+  const raw = POS('AMAZON'); assert.equal(L.guessCat(st, raw, 500), L.TODO); assert.equal(L.hint(st, raw, 500), 'shopping'); assert.equal(L.guessCat(st, 'BONIFICO STIPENDIO', 500), 'stipendio'); assert.equal(L.hint(st, 'BONIFICO DA MARIO ROSSI', 500), null);
+});
+test('di solito: media dei 12 mesi completi', () => {
+  const st = L.blank(), mk = (date, amt, cat = 'casa') => st.mv.push({ id: L.uid(), date, amt, cat, desc: '', src: 'imp' });
+  mk('2025-10-20', -99900); // primo mese, parziale: escluso
+  for (let i = 0; i < 14; i++) { const y = L.addMonths('2025-11-01', i); if (y.startsWith('2026-05')) continue; mk(y, -1000); mk(y.slice(0, 8) + '20', -(i + 1) * 100, 'svago'); mk(y.slice(0, 8) + '10', 5000, 'stipendio'); }
+  const ms = L.refMonths(st, '2026-12'); assert.equal(ms.length, 11); assert.ok(!ms.includes('2026-05') && !ms.includes('2025-10') && ms.includes('2025-12'));
+  const u = L.usual(st, '2026-12'); assert.equal(u.by.casa, 1000); assert.equal(u.in, 5000); assert.equal(u.out, u.by.casa + u.by.svago); assert.equal(L.usual(st, '2026-12', 15).out, 1000);
+  assert.equal(L.usualCurve(st, '2026-12', 'out').at(-1), u.out); assert.equal(L.usual(st, '2026-01'), null); // meno di 3 mesi
+  assert.equal(L.series(st, m => m.cat === 'casa', 'out').find(x => x.ym === '2026-05').v, 0);
+});
+test('tag creati senza movimenti', () => { const st = L.blank(); st.tags = ['Casa nuova']; assert.equal(L.tagList(L.validate(JSON.parse(JSON.stringify(st))))[0].t, 'Casa nuova'); L.renameTag(st, 'Casa nuova', ''); assert.equal(L.tagList(st).length, 0); });

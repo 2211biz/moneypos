@@ -127,29 +127,80 @@ export function effective(st) {
   for (const m of st.mv) if (m.stm) sum[m.stm] = (sum[m.stm] || 0) + m.amt;
   return m => m.card ? m.amt - (sum[m.card] || 0) : m.amt;
 }
+// Un movimento conta tra le uscite o le entrate in base alla categoria: un rimborso messo in Shopping riduce Shopping.
+export function sideOf(st) {
+  const k = {}; for (const c of st.cats) k[c.id] = c.kind;
+  return (cat, a) => k[cat] === 'out' ? 'out' : k[cat] === 'in' ? 'in' : a < 0 ? 'out' : 'in';
+}
+const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
 export function totals(st, prefix, filter) {
-  const skip = neutralSet(st), eff = effective(st), r = { in: 0, out: 0, by: {}, inBy: {}, tag: {}, untagged: 0, n: 0 };
+  const skip = neutralSet(st), eff = effective(st), side = sideOf(st), r = { in: 0, out: 0, by: {}, inBy: {}, tag: {}, tagIn: {}, untagged: 0, untaggedIn: 0, n: 0 };
   for (const m of st.mv) {
     if (!m.date.startsWith(prefix) || skip.has(m.cat) || (filter && !filter(m))) continue;
     const a = eff(m); if (!a) continue;
     r.n++;
-    if (a >= 0) { r.in += a; r.inBy[m.cat] = (r.inBy[m.cat] || 0) + a; }
-    else {
-      r.out -= a; r.by[m.cat] = (r.by[m.cat] || 0) - a;
-      if (m.tags?.length) for (const t of m.tags) r.tag[t] = (r.tag[t] || 0) - a; else r.untagged -= a;
-    }
+    const o = side(m.cat, a) === 'out', v = o ? -a : a;
+    if (o) r.out += v; else r.in += v;
+    add(o ? r.by : r.inBy, m.cat, v);
+    if (m.tags?.length) for (const t of m.tags) add(o ? r.tag : r.tagIn, t, v); else if (o) r.untagged += v; else r.untaggedIn += v;
   }
   return r;
 }
-export function balance(st) {
-  const skip = neutralSet(st), eff = effective(st);
-  return st.mv.reduce((s, m) => skip.has(m.cat) ? s : s + eff(m), st.opening || 0);
+// Saldo in banca: solo ciò che è passato sul conto. Le spese della carta contano quando arriva l'addebito.
+export const balance = st => st.mv.reduce((s, m) => m.src === 'card' || m.stm ? s : s + m.amt, st.opening || 0);
+export const lastBank = st => st.mv.reduce((d, m) => m.src === 'imp' && m.date > d ? m.date : d, '');
+// Estratti della carta già caricati il cui addebito deve ancora arrivare in banca.
+export function pendingCard(st) {
+  const lb = lastBank(st), linked = new Set(st.mv.map(m => m.card).filter(Boolean));
+  return st.stm.filter(s => !linked.has(s.id) && (s.due || addDays(s.last, 15)) > (lb ? addDays(lb, -5) : '')).reduce((t, s) => t + s.total, 0);
 }
-export function cumulative(st, ym) {
-  const n = daysIn(+ym.slice(0, 4), +ym.slice(5, 7)), day = Array(n).fill(0), skip = neutralSet(st), eff = effective(st);
-  for (const m of st.mv) if (m.date.startsWith(ym) && !skip.has(m.cat)) { const a = eff(m); if (a < 0) day[+m.date.slice(8) - 1] -= a; }
+export function cumulative(st, ym, which = 'out', filter) {
+  const n = daysIn(+ym.slice(0, 4), +ym.slice(5, 7)), day = Array(n).fill(0), skip = neutralSet(st), eff = effective(st), side = sideOf(st);
+  for (const m of st.mv) if (m.date.startsWith(ym) && !skip.has(m.cat) && (!filter || filter(m))) { const a = eff(m); if (a && side(m.cat, a) === which) day[+m.date.slice(8) - 1] += which === 'out' ? -a : a; }
   let s = 0; return day.map(v => (s += v));
 }
+
+// ---------- "di solito": media dei 12 mesi completi precedenti ----------
+// Restano fuori i mesi senza movimenti e quelli caricati solo in parte (il primo e l'ultimo dell'archivio).
+export function fullMonths(st) {
+  const set = new Set(); let first = '9', last = '';
+  for (const m of st.mv) { if (m.src === 'card') continue; set.add(m.date.slice(0, 7)); if (m.date < first) first = m.date; if (m.date > last) last = m.date; }
+  return [...set].sort().filter(y => (y !== first.slice(0, 7) || +first.slice(8) <= 5) && (y !== last.slice(0, 7) || +last.slice(8) >= 25));
+}
+export const MIN_MONTHS = 3;
+export function refMonths(st, ym) { const from = addMonths(ym + '-01', -12).slice(0, 7), l = fullMonths(st).filter(y => y >= from && y < ym); return l.length < MIN_MONTHS ? [] : l; }
+// day: confronta solo i primi giorni del mese, per un mese ancora in corso.
+export function usual(st, ym, day, filter) {
+  const ms = refMonths(st, ym); if (!ms.length) return null;
+  const set = new Set(ms), t = totals(st, '', m => set.has(m.date.slice(0, 7)) && (!day || +m.date.slice(8) <= day) && (!filter || filter(m))), q = v => typeof v === 'number' ? v / ms.length : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Math.round(x / ms.length)]));
+  const o = {}; for (const k in t) o[k] = k === 'n' ? q(t[k]) : typeof t[k] === 'number' ? Math.round(q(t[k])) : q(t[k]);
+  o.months = ms.length; return o;
+}
+export function usualCurve(st, ym, which) {
+  const ms = refMonths(st, ym), n = daysIn(+ym.slice(0, 4), +ym.slice(5, 7)); if (!ms.length) return null;
+  const c = ms.map(m => cumulative(st, m, which));
+  return Array.from({ length: n }, (_, i) => Math.round(c.reduce((s, x) => s + (i === n - 1 ? x[x.length - 1] : x[Math.min(i, x.length - 1)]), 0) / ms.length));
+}
+// Anno precedente, fino allo stesso giorno se l'anno è in corso. null se mancano mesi.
+export function lastYear(st, y, now, filter) {
+  const p = String(+y - 1), part = y === now.slice(0, 4), to = part ? +now.slice(5, 7) : 12, full = new Set(fullMonths(st));
+  for (let m = 1; m <= to; m++) if (!full.has(`${p}-${pad(m)}`)) return null;
+  return totals(st, p, m => (!part || m.date.slice(5) <= now.slice(5)) && (!filter || filter(m)));
+}
+// Valore e numero di movimenti mese per mese, dal primo all'ultimo mese dell'archivio.
+export function series(st, filter, which) {
+  const skip = neutralSet(st), eff = effective(st), side = sideOf(st), o = new Map(); let a = '9', b = '';
+  for (const m of st.mv) { const y = m.date.slice(0, 7); if (y < a) a = y; if (y > b) b = y; if (skip.has(m.cat) || !filter(m)) continue; const e = eff(m); if (!e || side(m.cat, e) !== which) continue; const x = o.get(y) || { v: 0, n: 0 }; x.v += which === 'out' ? -e : e; x.n += (e < 0) === (which === 'out') ? 1 : 0; o.set(y, x); }
+  const l = []; if (b) for (let y = a; y <= b; y = addMonths(y + '-01', 1).slice(0, 7)) l.push({ ym: y, v: 0, n: 0, ...o.get(y) });
+  return l;
+}
+export function shops(st, filter, which) {
+  const skip = neutralSet(st), eff = effective(st), side = sideOf(st), o = new Map();
+  for (const m of st.mv) { if (skip.has(m.cat) || !filter(m)) continue; const e = eff(m); if (!e || side(m.cat, e) !== which) continue; const k = (which === 'out' ? '-' : '+') + groupKey(m).slice(1); let x = o.get(k); if (!x) o.set(k, x = { k, v: 0, n: 0, last: '', name: '' }); x.v += which === 'out' ? -e : e; x.n++; if (m.date >= x.last) { x.last = m.date; x.name = m.desc || 'Senza descrizione'; } }
+  return [...o.values()].sort((p, q) => q.v - p.v);
+}
+// Ultimo giorno coperto dagli estratti della carta: dopo quella data mancano ancora spese.
+export const cardUntil = st => st.stm.reduce((d, s) => (s.last || '') > d ? s.last : d, '');
 
 // ---------- categorie automatiche ----------
 const RULES = [
@@ -229,11 +280,18 @@ export function guessCat(st, raw, amt, isCard) {
   if (learned && st.cats.some(c => c.id === learned)) return learned;
   const p = payee(raw), t = norm(p.how === 'pos' ? p.name : raw).replace(/commissione di conversione.*/, '');
   if (amt < 0 && !isCard && p.how !== 'pos' && CARD.test(t)) return 'carta';
-  for (const [cat, re] of amt < 0 ? RULES : RULES_IN) if (re.test(t) && st.cats.some(c => c.id === cat)) return cat;
+  for (const [cat, re] of amt < 0 ? RULES : RULES_IN) if (re.test(t) && st.cats.some(c => c.id === cat)) return cat === 'rimborsi' && refundOf(st, raw, isCard) ? TODO : cat;
   return TODO;
 }
+// Accredito da un negozio che ha già una categoria di spesa: probabile rimborso di quella spesa.
+function refundOf(st, raw, isCard) {
+  if (!isCard && payee(raw).how !== 'pos' && !/rimbors|storno|\breso\b|refund|riaccredito/.test(norm(raw))) return null;
+  const k = merchantKey(raw), c = st.learned['-' + k] || guessCat(st, raw, -1, true);
+  return c !== TODO && st.cats.some(x => x.id === c && x.kind === 'out' && !x.sys) ? c : null;
+}
 export function hint(st, raw, amt) {
-  const k = merchantKey(raw), sg = sign(amt); if (!k || amt >= 0) return null;
+  const k = merchantKey(raw), sg = sign(amt); if (!k) return null;
+  if (amt >= 0) return refundOf(st, raw, !isVague(raw) && !RULES_IN.some(([, re]) => re.test(norm(raw))));
   const first = k.split(' ').find(w => !WALLET.test(w)) || '';
   if (first.length >= 5) for (const [r, c] of Object.entries(st.learned)) {
     const f = r.slice(1).split(' ').find(w => !WALLET.test(w)) || '';
@@ -292,10 +350,12 @@ export const addTags = (a = [], b = []) => { const o = [...a]; for (const t of b
 export function tagList(st) {
   const r = new Map(); for (const m of st.mv) for (const t of m.tags || []) { const x = r.get(t) || { t, n: 0, last: '' }; x.n++; if (m.date > x.last) x.last = m.date; r.set(t, x); }
   for (const l of Object.values(st.autotag)) for (const t of l) if (!r.has(t)) r.set(t, { t, n: 0, last: '' });
+  for (const t of st.tags) if (!r.has(t)) r.set(t, { t, n: 0, last: '' });
   return [...r.values()].sort((a, b) => a.last < b.last ? 1 : a.last > b.last ? -1 : a.t.localeCompare(b.t));
 }
 export function renameTag(st, from, to) { // to = '' elimina
   const f = l => addTags([], l.map(t => t === from ? to : t));
+  st.tags = f(st.tags);
   for (const m of st.mv) if (m.tags?.includes(from)) { m.tags = f(m.tags); if (!m.tags.length) delete m.tags; }
   for (const k in st.autotag) { st.autotag[k] = f(st.autotag[k]); if (!st.autotag[k].length) delete st.autotag[k]; }
 }
@@ -501,7 +561,7 @@ export function markDuplicates(existing, rows) {
 }
 
 // ---------- backup ----------
-export function blank() { return { v: 2, mv: [], rec: [], stm: [], autotag: {}, cats: CATS.map(c => ({ ...c })), budgets: {}, learned: {}, opening: 0, lastBackup: null }; }
+export function blank() { return { v: 2, mv: [], rec: [], stm: [], autotag: {}, tags: [], theme: 'auto', cats: CATS.map(c => ({ ...c })), budgets: {}, learned: {}, opening: 0, lastBackup: null }; }
 export function validate(o) {
   if (!o || typeof o !== 'object' || !Array.isArray(o.mv) || !Array.isArray(o.cats)) return null;
   const st = blank(), okD = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d), S = v => String(v ?? '');
@@ -514,6 +574,8 @@ export function validate(o) {
   st.rec = (Array.isArray(o.rec) ? o.rec : []).filter(r => r && okD(r.start) && Number.isInteger(r.amt) && FREQ[r.freq]).map(r => ({ id: S(r.id) || uid(), desc: S(r.desc), amt: r.amt, cat: cat(r.cat, r.amt), freq: r.freq, start: r.start, end: okD(r.end) ? r.end : null, last: okD(r.last) ? r.last : null, paused: !!r.paused }));
   for (const [k, v] of Object.entries(o.budgets || {})) if (ids.has(k) && Number.isInteger(v) && v > 0) st.budgets[k] = v;
   for (const [k, v] of Object.entries(o.learned || {})) if (ids.has(v)) st.learned[k] = v;
+  st.tags = addTags([], (Array.isArray(o.tags) ? o.tags : []).map(cleanTag));
+  if (['auto', 'light', 'dark'].includes(o.theme)) st.theme = o.theme;
   st.opening = Number.isInteger(o.opening) ? o.opening : 0;
   st.lastBackup = okD(o.lastBackup) ? o.lastBackup : null;
   if (o.demo === true) st.demo = true;
@@ -570,6 +632,7 @@ export function demo(now) {
     imp(`${p}-19`, -3000, 'BONIFICO A FAVORE DI LUCA BIANCHI CAUSALE CENA');
     if (b > 1) imp(`${p}-15`, -21400 - b * 1130, 'ADDEBITO DIRETTO SDD NEXI PAYMENTS SPA');
   }
+  imp(`${ym}-08`, 2490, 'Pagamenti paesi UE IN ITALIA A ROMA Valuta EUR Paese Italia C/O F03333 AMAZON STORNO CARTA N. 400000******0000 - CIRCUITO VISA');
   const pm = addMonths(ym + '-01', -1).slice(0, 7), sm = { card: '0000', due: ym + '-15', last: pm + '-28', total: 21389 };
   if (sm.due <= now) {
     imp(sm.due, -21389, 'ADDEBITO DIRETTO SDD NEXI PAYMENTS SPA');
