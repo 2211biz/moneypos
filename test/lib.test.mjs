@@ -86,3 +86,9 @@ test('di solito: media dei 12 mesi completi', () => {
   assert.equal(L.series(st, m => m.cat === 'casa', 'out').find(x => x.ym === '2026-05').v, 0);
 });
 test('tag creati senza movimenti', () => { const st = L.blank(); st.tags = ['Casa nuova']; assert.equal(L.tagList(L.validate(JSON.parse(JSON.stringify(st))))[0].t, 'Casa nuova'); L.renameTag(st, 'Casa nuova', ''); assert.equal(L.tagList(st).length, 0); });
+
+test('bonifici: persone o causali diverse non si uniscono', () => {
+  const k = L.merchantKey, B = 'DISPOSIZIONE BONIFICO SEPA ORDINARIO FILIALE CENTRALE ';
+  assert.notEqual(k(B + 'ROSSI MARIO AFFITTO'), k(B + 'VERDI ANNA REGALO')); assert.equal(k('BONIFICO A FAVORE DI ROSSI MARIO CAUSALE AFFITTO GENNAIO'), k('BONIFICO A FAVORE DI ROSSI MARIO CAUSALE AFFITTO MARZO'));
+  assert.equal(k('BONIFICO BENEF. ROSSI MARIO CAUSALE X'), 'rossi mario'); assert.ok(L.isVague(B + 'ROSSI MARIO'));
+});

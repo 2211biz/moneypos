@@ -251,20 +251,21 @@ export function payee(raw) {
     const name = m[1].replace(/^(?:[A-Z]{1,2}\d{3,}|\d{5,})\s+(?=\S)/i, '').trim();
     if (/[a-z]{2}/i.test(name)) return { name, how: 'pos' };
   }
-  if (/\bbonific/i.test(s)) {
-    m = s.match(/(?:a favore di|a favore|a vostro favore (?:di|da)|beneficiario|ordinante|benef\.|disposto da|ricevuto da)\s*:?\s+(.+?)(?=\s+(?:causale|iban|c\.?r\.?o\.?|trn|rif\.?|note|valuta|importo|cod\.?|bic|data|per)\b|$)/i);
-    return { name: m ? m[1] : s, how: 'bon' };
+  if (/\bbonif/i.test(s)) {
+    m = s.match(/(?:a favore di|a vostro favore (?:di|da)|a favore|a fav\.? di|v\/fav(?:ore)?\.?(?: di| da)?|beneficiario|ordinante|benef\.?|ord\.|nominativo|disposto da|ricevuto da)\s*:?\s+(.+?)(?=\s+(?:causale|iban|c\.?r\.?o\.?|trn|rif\.?|note|valuta|importo|cod\.?|bic|data|per)\b|$)/i);
+    return { name: m ? m[1] : s, how: 'bon', known: !!m };
   }
   return { name: s, how: '' };
 }
 const keys = new Map();
 export function merchantKey(raw) {
   const s = String(raw || ''); let k = keys.get(s); if (k != null) return k;
-  const w = norm(payee(s).name).replace(/commissione di conversione.*/, ' ').replace(/[*x]{2,}\d*/g, ' ').replace(NOISE, ' ')
+  const p = payee(s), w = norm(p.name).replace(/commissione di conversione.*/, ' ').replace(/[*x]{2,}\d*/g, ' ').replace(NOISE, ' ')
     .split(/[^a-z0-9&]+/).filter(t => t.length > 1 && !/^\d+$/.test(t) && !/\d{3}/.test(t) && !/^(it|com|www)$/.test(t));
   const u = [];
   // Bastano due parole distintive; quelle comuni ("ristorante pizzeria…") non contano, per non unire negozi diversi.
-  let n = 0; for (const x of new Set(w)) { u.push(x); if (!COMMON.test(x) && !WALLET.test(x) && ++n === 2) break; }
+  // Un bonifico senza beneficiario riconoscibile usa quasi tutto il testo: meglio due gruppi in più che spese diverse insieme.
+  const max = p.how === 'bon' ? (p.known ? 4 : 8) : 2; let n = 0; for (const x of new Set(w)) { u.push(x); if (!COMMON.test(x) && !WALLET.test(x) && ++n === max) break; }
   k = u.join(' ');
   if (keys.size > 20000) keys.clear(); keys.set(s, k); return k;
 }

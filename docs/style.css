@@ -105,3 +105,4 @@ input[type=checkbox]{width:24px;height:24px;accent-color:light-dark(#0b4647,#3fb
 @media(max-width:360px){.mini2{grid-template-columns:1fr}.when .seg button{padding:0 9px}.pill button:nth-child(2){min-width:0}}
 .lseg .seg button[aria-pressed=true],.in>.seg button[aria-pressed=true],.stackb .seg button[aria-pressed=true]{background:light-dark(#0b4647,#1f6b67);color:#f2fbf8}.keys b{color:var(--ink)}
 .ky{display:inline-flex;align-items:center;gap:6px;margin-right:8px;white-space:nowrap}
+.scope{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:14px;color:var(--lcdt);font-size:15px}.scope .ic{width:18px;height:18px}.scope .lnk{color:inherit;margin-left:auto}

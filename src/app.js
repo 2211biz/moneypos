@@ -10,7 +10,7 @@ const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'lug
 const cap = s => s[0].toUpperCase() + s.slice(1);
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 
-const VERSION = '1.2';
+const VERSION = '1.2.1';
 let st, now = L.today(), undo = null, toastT;
 const ui = { tab: 'home', year: false, ym: now.slice(0, 7), q: '', cat: '', kind: '', limit: 80, by: 'cat', flow: 'out', d: null, span: 'm', hist: 12, tag: '', from: '', to: '', dates: false, sel: null, sort: 'n', todoLimit: 40 };
 const cat = id => st.cats.find(c => c.id === id) || { id, name: 'Altro', icon: 'circle-ellipsis', kind: 'out' };
@@ -161,8 +161,8 @@ function what(d) {
   if (!d) return null;
   if (d.type === 'cat') { const c = st.cats.find(c => c.id === d.id); if (!c) return null; const side = c.kind === 'both' ? ui.flow : c.kind; return { name: c.name, icon: c.icon, side, f: m => m.cat === d.id && (c.kind !== 'both' || (side === 'out') === (m.amt < 0)), edit: L.isFixed(c.id) ? '' : 'catedit' }; }
   if (d.type === 'tag') { if (!L.tagList(st).some(x => x.t === d.id)) return null; const f = m => !!m.tags?.includes(d.id), t = L.totals(st, '', f); return { name: d.id, icon: 'tag', side: t.out >= t.in ? 'out' : 'in', f, edit: 'tagedit' }; }
-  const k = d.id.slice(1), side = d.id[0] === '-' ? 'out' : 'in', f = m => !m.card && L.groupKey(m).slice(1) === k && (side === 'out' || m.amt > 0), l = st.mv.filter(f).sort((a, b) => a.date < b.date ? 1 : -1)[0];
-  return l ? { name: l.desc || 'Senza descrizione', icon: cat(l.cat).icon, side, f, edit: 'shopedit' } : null;
+  const k = d.id.slice(1), side = d.id[0] === '-' ? 'out' : 'in', base = m => !m.card && L.groupKey(m).slice(1) === k && (side === 'out' || m.amt > 0), up = d.in ? what(d.in) : null, f = up ? m => base(m) && up.f(m) : base, l = st.mv.filter(f).sort((a, b) => a.date < b.date ? 1 : -1)[0];
+  return l ? { name: l.desc || 'Senza descrizione', icon: cat(l.cat).icon, side, f, edit: 'shopedit', up, more: up ? st.mv.filter(m => base(m) && !up.f(m)).length : 0 } : null;
 }
 function detail() {
   const w = what(ui.d); if (!w) return `${top('Dettaglio')}<section class="body"><p class="hint">Questa voce non c’è più.</p></section>`;
@@ -174,7 +174,7 @@ function detail() {
   const span = seg('span', ui.d.type === 'tag' ? [['m', 'Mese'], ['y', 'Anno'], ['a', 'Sempre']] : [['m', 'Mese'], ['y', 'Anno'], ['a', 'Tutto']], all ? 'a' : ui.year ? 'y' : 'm');
   const fd = x => `${shortDate(x)} ${x.slice(0, 4)}`;
   return `${top(esc(w.name), w.edit ? `<button class="sq" data-act="${w.edit}" aria-label="Modifica">${ic('pencil')}</button>` : '')}
-  <section class="display">${span}${all ? '' : when()}<div class="big"><span>${inc ? 'Incassato' : v < 0 ? 'Rimborsi, al netto della spesa' : 'Speso'}${all ? ' in tutto' : ''}</span><strong>${eur(v < 0 ? -v : v)}</strong></div>${u ? vs(v, u[w.side], u.txt, inc) : ''}
+  <section class="display">${span}${all ? '' : when()}${w.up ? `<p class="scope">${ic(w.up.icon)}<span>Solo in <b>${esc(w.up.name)}</b></span>${w.more ? `<button class="lnk" data-act="unscope">Vedi ovunque (+${w.more})</button>` : ''}</p>` : ''}<div class="big"><span>${inc ? 'Incassato' : v < 0 ? 'Rimborsi, al netto della spesa' : 'Speso'}${all ? ' in tutto' : ''}</span><strong>${eur(v < 0 ? -v : v)}</strong></div>${u ? vs(v, u[w.side], u.txt, inc) : ''}
     ${all && mv.length ? `<p class="vs">${mv[0].date === mv.at(-1).date ? fd(mv[0].date) : `Dal ${fd(mv.at(-1).date)} al ${fd(mv[0].date)}`}</p>` : ''}${mv.length ? `<button class="lnk jump" data-act="jump">Vai ai movimenti (${mv.length})</button>` : ''}</section>
   <section class="body">
     <article><h2>Mese per mese</h2><div class="lseg">${seg('hist', [[12, '12 mesi'], [24, '24 mesi'], [0, 'Tutti']], ui.hist)}</div>${chart('hist', el => bars(el, { data: H, inc, sel: all || ui.year ? '' : ui.ym, ...(+ui.hist === 12 ? { ref: avg?.[w.side], months: avg?.months } : { curve: H.map(x => L.usual(st, x.ym, null, w.f)?.[w.side] ?? null) }) }), 210)}</article>
@@ -240,15 +240,16 @@ function acceptHint(k) {
   snap(); L.assign(st, x.ids, { cat: x.hint, remember: true, key: k }); commit(`${plural(x.n, 'movimento', 'movimenti')} in ${cat(x.hint).name}`, true);
 }
 // Scheda di un gruppo. all = tutti i movimenti della stessa controparte, anche già associati.
-function groupSheet(k, all) {
-  const x = L.groups(st, m => L.groupKey(m) === k && !m.card && (all || m.cat === L.TODO))[0]; if (!x) return;
-  const mv = st.mv.filter(m => x.ids.includes(m.id)).sort((a, b) => a.date < b.date ? 1 : -1), off = new Set(), eff = L.effective(st), many = mv.length > 1; let tags = [], open = x.vague && many, shown = 60, rem = !x.vague;
+function groupSheet(k, all, only, from) {
+  const x = L.groups(st, m => L.groupKey(m) === k && !m.card && (all || m.cat === L.TODO) && (!only || only(m)))[0]; if (!x) return;
+  const mv = st.mv.filter(m => x.ids.includes(m.id)).sort((a, b) => a.date < b.date ? 1 : -1), off = new Set(from ? mv.filter(m => m.cat !== from && m.cat !== L.TODO).map(m => m.id) : []), others = off.size, eff = L.effective(st), many = mv.length > 1; let tags = [], open = x.vague && many, shown = 60, rem = !x.vague;
   const d = sheet(x.name, '<div id="g" class="stackb"></div>', 'full'), box = $('#g', d);
   const paint = () => {
     const on = mv.filter(m => !off.has(m.id)), sc = $('.in', d).scrollTop;
     box.innerHTML = `<p class="lead"><b>${plural(on.length, 'movimento', 'movimenti')}, ${eur(on.reduce((s, m) => s + eff(m), 0), 1)}</b></p>
       ${x.vague && many ? `<div class="note">${ic('triangle-alert')}<p>Questa descrizione può coprire spese diverse. Togli la spunta a quelle che non c’entrano.</p></div>` : ''}
-      <details ${open ? 'open' : ''}><summary>${ic('list')}Controlla i movimenti</summary><ul class="imp chk">${mv.slice(0, shown).map(m => `<li class="${off.has(m.id) ? 'off' : ''}"><input type="checkbox" data-m="${esc(m.id)}" ${off.has(m.id) ? '' : 'checked'} aria-label="Includi"><div><b>${shortDate(m.date)} ${m.date.slice(0, 4)}</b><small class="full">${esc(m.raw || m.desc)}</small></div><span class="a ${m.amt > 0 ? 'pos' : ''}">${eur(m.amt, 1)}</span></li>`).join('')}</ul>${mv.length > shown ? '<button class="btn" id="mm">Mostra tutti</button>' : ''}</details>
+      ${others ? `<p class="hint">${plural(others, 'movimento simile è già in un’altra categoria e resta escluso', 'movimenti simili sono già in altre categorie e restano esclusi')}. Se serve, puoi spuntarli qui sotto.</p>` : ''}
+      <details ${open ? 'open' : ''}><summary>${ic('list')}Controlla i movimenti</summary><ul class="imp chk">${mv.slice(0, shown).map(m => `<li class="${off.has(m.id) ? 'off' : ''}"><input type="checkbox" data-m="${esc(m.id)}" ${off.has(m.id) ? '' : 'checked'} aria-label="Includi"><div><b>${shortDate(m.date)} ${m.date.slice(0, 4)}${all ? `, ${esc(cat(m.cat).name)}` : ''}</b><small class="full">${esc(m.raw || m.desc)}</small></div><span class="a ${m.amt > 0 ? 'pos' : ''}">${eur(m.amt, 1)}</span></li>`).join('')}</ul>${mv.length > shown ? '<button class="btn" id="mm">Mostra tutti</button>' : ''}</details>
       <button class="btn tagb" id="tb">${ic('tag')}${tags.length ? esc(tags.join(', ')) : 'Aggiungi tag (facoltativo)'}</button>
       ${k[1] === '~' ? '' : `<label class="sw"><input type="checkbox" id="rem" ${rem ? 'checked' : ''}><span>Fai lo stesso con i prossimi estratti conto</span></label>`}
       <h3>Scegli la categoria</h3>${catGrid(x.k[0] === '-', { cur: all && on.length && on.every(m => m.cat === on[0].cat) ? on[0].cat : '', sug: all ? '' : x.hint, off: !on.length })}
@@ -416,7 +417,7 @@ function moveSheet(m) {
   const d = sheet('Movimento', `<div class="mhead"><strong class="${neg ? '' : 'pos'}">${eur(m.amt, 1)}</strong><span>${cap(new Date(m.date + 'T12:00').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}, ${m.src === 'card' ? 'carta di credito' : m.src === 'imp' ? 'conto' : 'inserito a mano'}</span></div>
     <label class="lab">Descrizione<input id="desc" value="${esc(m.desc)}" maxlength="80" autocomplete="off" enterkeyhint="done"></label>
     ${m.raw && m.raw !== m.desc ? `<p class="hint raw">${esc(m.raw)}</p>` : ''}
-    <div class="two"><button class="btn tagb" id="tb">${ic('tag')}${m.tags ? esc(m.tags.join(', ')) : 'Tag'}</button>${kin > 1 ? `<button class="btn tagb" id="kb">${ic('layers')}Tutti e ${kin}</button>` : ''}</div>
+    <div class="two"><button class="btn tagb" id="tb">${ic('tag')}${m.tags ? esc(m.tags.join(', ')) : 'Tag'}</button>${kin > 1 ? `<button class="btn tagb" id="kb">${ic('layers')}Simili (${kin})</button>` : ''}</div>
     ${m.card ? `<p class="hint">Addebito della carta, dettagliato in ${plural(items, 'spesa', 'spese')}: nelle analisi conta solo la parte che manca.</p>` : `${kin > 1 ? `<button class="btn" id="ab">${ic('chart-column')}Andamento di questo ${neg ? 'negozio' : 'accredito'}</button>` : ''}<h3>Categoria${m.cat === L.TODO ? ', da scegliere' : ''}</h3>${catGrid(neg, { cur: m.cat, sug: m.cat === L.TODO && !L.isVague(m.raw || m.desc) ? L.hint(st, m.raw || m.desc, m.amt) : '' })}`}
     <button class="btn delb" id="del">${ic('trash-2')}Elimina movimento</button>`, 'full');
   const live = () => st.mv.find(x => x.id === m.id);
@@ -428,8 +429,8 @@ function moveSheet(m) {
       const ids = L.isVague(t) ? [] : st.mv.filter(y => y.cat === L.TODO && !y.card && L.groupKey(y) === k).map(y => y.id);
       return ids.length ? toast(`Ora in ${cat(id).name}`, false, [`Anche gli altri ${ids.length}`, () => { snap(); L.assign(st, ids, { cat: id }); commit(`${plural(ids.length, 'movimento', 'movimenti')} in ${cat(id).name}`, true); }]) : toast(`Ora in ${cat(id).name}`, true); }
     if (e.target.closest('#tb')) tagPicker(live().tags || [], t => { snap(); const x = live(); if (t.length) x.tags = t; else delete x.tags; $('#tb', d).innerHTML = ic('tag') + (t.length ? esc(t.join(', ')) : 'Tag'); commit('Tag aggiornati', true); });
-    if (e.target.closest('#kb')) { d.close(); groupSheet(k, true); }
-    if (e.target.closest('#ab')) { d.close(); openDetail('shop', k); }
+    if (e.target.closest('#kb')) { d.close(); groupSheet(k, true, null, m.cat); }
+    if (e.target.closest('#ab')) { d.close(); openDetail('shop', k, m.cat === L.TODO ? null : { type: 'cat', id: m.cat }); }
     if (e.target.closest('#del')) confirmBox('Eliminare il movimento?', m.src === 'imp' ? 'È un movimento della banca: il saldo cambierà e non coinciderà più con quello reale.' : 'Verrà tolto dall’app.', 'Elimina', () => { d.close(); delMv(m); });
   });
 }
@@ -654,7 +655,7 @@ async function restore(f) {
 
 // ---------- comandi ----------
 const CLEAR = { cat: '', kind: '', q: '', tag: '', from: '', to: '', dates: false };
-const openDetail = (type, id) => { closeTop(); ui.more = false; go('detail', { d: { type, id }, span: type === 'tag' ? 'a' : ui.year ? 'y' : 'm', hist: type === 'tag' ? 0 : 12 }); };
+const openDetail = (type, id, within) => { closeTop(); ui.more = false; go('detail', { d: { type, id, ...(within ? { in: within } : {}) }, span: within ? ui.span :  type === 'tag' ? 'a' : ui.year ? 'y' : 'm', hist: type === 'tag' ? 0 : 12 }); };
 const endSel = () => { ui.sel = null; settle(); };
 function theme(t) { const r = document.documentElement; if (t === 'auto') delete r.dataset.theme; else r.dataset.theme = t; try { localStorage.setItem('mp-theme', t); } catch { /* resta quello del telefono */ } for (const [i, m] of $$('meta[name=theme-color]').entries()) m.content = (t === 'auto' ? i : t === 'dark') ? '#0a3a3c' : '#0b4647'; }
 function pickMonth() {
@@ -665,8 +666,9 @@ function pickMonth() {
 const ACT = {
   tab: id => { if (ui.tab === id) return scrollTo({ top: 0, behavior: 'smooth' }); go(id, id === 'list' ? CLEAR : {}); }, back: () => HX.back(),
   todo: () => { closeTop(); go('todo', { todoLimit: 40 }); }, sort: id => { ui.sort = id; render(); }, moretodo: () => { ui.todoLimit += 40; render(); }, group: id => groupSheet(id), accept: acceptHint,
-  flow: id => { ui.flow = id; render(); }, by: id => { ui.by = id; render(); }, cat: id => openDetail('cat', id), tag: id => openDetail('tag', id), shop: id => openDetail('shop', id),
-  tagedit: () => tagEdit(ui.d.id), catedit: () => catEdit(ui.d.id), shopedit: () => groupSheet(ui.d.id, true), tagsheet: tagsSheet, moretag: () => { ui.limit += 80; render(); }, moreshops: () => { ui.more = true; render(); }, cards: cardsSheet,
+  flow: id => { ui.flow = id; render(); }, by: id => { ui.by = id; render(); }, cat: id => openDetail('cat', id), tag: id => openDetail('tag', id), shop: id => openDetail('shop', id, ui.tab === 'detail' && ui.d.type !== 'shop' ? { type: ui.d.type, id: ui.d.id } : null),
+  unscope: () => go('detail', { d: { type: 'shop', id: ui.d.id } }),
+  tagedit: () => tagEdit(ui.d.id), catedit: () => catEdit(ui.d.id), shopedit: () => { const w = what(ui.d); groupSheet(ui.d.id, true, w.up ? w.f : null); }, tagsheet: tagsSheet, moretag: () => { ui.limit += 80; render(); }, moreshops: () => { ui.more = true; render(); }, cards: cardsSheet,
   span: id => { ui.span = id; if (id !== 'a') ui.year = id === 'y'; render(); }, hist: id => { ui.hist = +id; render(); }, jump: () => $('#mvs').scrollIntoView({ behavior: 'smooth' }), theme: id => { snap(); st.theme = id; theme(id); commit(); }, pickym: pickMonth,
   dates: () => { ui.dates = !ui.dates; if (!ui.dates) ui.from = ui.to = ''; render(); },
   selstart: () => { const s = HX.s || { i: 0 }; HX.set({ ...s, y: scrollY }); ui.sel = new Set(); HX.push({ i: s.i + 1, ui: view(), sel: 1 }); render(); }, selend: () => { endSel(); render(); }, pick: id => { ui.sel[ui.sel.has(id) ? 'delete' : 'add'](id); render(); },
