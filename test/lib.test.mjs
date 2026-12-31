@@ -1,11 +1,14 @@
 import * as L from '../src/lib.js'; import assert from 'node:assert/strict'; import test from 'node:test';
 test('importi', () => { for (const [a, b] of [['1.234,56', 123456], ['-1.234,56', -123456], ['1,234.56', 123456], ['12,00-', -1200], ['(45,10)', -4510], ['+ 1.500,00 €', 150000], ['1.500', 150000], ['12.5', 1250], ['−3,20', -320], ['abc', null], ['', null], [-12.3, -1230], ['EUR 9,99', 999]]) assert.equal(L.parseAmount(a), b, String(a)); });
 test('date', () => { for (const [a, b] of [['05/12/2026', '2026-12-05'], ['5.1.26', '2026-01-05'], ['2026-12-05 10:22:01', '2026-12-05'], ['12 dic 2026', '2026-12-12'], ['31/02/2026', null], [46361, '2026-12-05'], ['1.234,56', null]]) assert.equal(L.parseDate(a), b, String(a)); assert.equal(L.addMonths('2026-01-31', 1), '2026-02-28'); assert.equal(L.addMonths('2026-12-15', -12), '2025-12-15'); });
-test('ricorrenti', () => {
-  const st = L.blank(); st.rec = [{ id: 'r', desc: 'Affitto', amt: -65000, cat: 'casa', freq: 'm1', start: '2026-10-31', end: null, last: null }];
-  st.mv = [{ id: 'x', date: '2026-12-02', amt: -65000, desc: 'bonifico', cat: 'casa', src: 'imp' }];
-  assert.equal(L.postRecurring(st, '2026-12-29'), 1); assert.deepEqual(st.mv.map(m => m.date).sort(), ['2026-10-31', '2026-12-02']); // nov 30 collegata a dic 2
-  assert.equal(L.postRecurring(st, '2026-12-29'), 0); assert.equal(L.postRecurring(st, '2026-12-31'), 1); assert.equal(L.nextDue(st.rec[0], '2026-12-31'), '2027-01-31');
+test('ricorrenti: rilevate, stimate, mai nei calcoli', () => {
+  const st = L.blank(), add = (d, amt, raw, cat = 'bollette', src = 'imp') => st.mv.push({ id: L.uid(), date: d, amt, raw, desc: L.cleanDesc(raw), cat, src }), D = n => 'ADDEBITO DIRETTO CORE RCUR Prg.Car.: 26334 NERI MARIO IT670010 ' + n + ' - 26C018 - BNLIITRRXXX';
+  for (let i = 0; i < 12; i++) { const y = L.addMonths('2026-01-01', i).slice(0, 7); add(y + '-05', i < 9 ? -4990 : -5490, D('VER ISURE ITALIA SRL')); add(y + '-15', -6000 - i * 300, D('Engie Italia S.p.A.')); add(y + '-10', 200000, 'BONIFICO STIPENDIO ACME SRL', 'stipendio'); for (const d of ['02', '09', '16', '23']) add(`${y}-${d}`, -640, 'Pagamenti C/O F01289 MENSA CARTA N. 4', 'ristoranti'); if (i < 6) add(y + '-20', -1299, D('Vecchia Rivista SRL')); if (i % 2) add(y + '-18', -8000, D('Acqua Roma SpA')); }
+  add('2026-12-28', -100, 'x');
+  const before = L.balance(st), R = L.recurring(st), f = n => R.find(x => x.name.toLowerCase().includes(n));
+  assert.deepEqual([f('isure').p, f('isure').amt, f('isure').sure, f('isure').up.from], [1, -5490, true, 4990]); assert.equal(f('engie').sure, false); assert.equal(f('acqua').p, 2); assert.equal(f('mensa'), undefined); assert.equal(f('rivista').live, false); assert.ok(R.some(x => x.amt === 200000));
+  const E = L.expected(R, '2026-12-28'); assert.ok(E.every(x => x.ym === '2026-12' || x.ym === '2027-01')); assert.equal(E.filter(x => x.r === f('isure')).map(x => x.date).join(), '2027-01-05'); assert.equal(E.some(x => x.r === f('acqua')), false); assert.equal(L.balance(st), before);
+  st.fix.hide.push(f('isure').id); assert.equal(L.expected(L.recurring(st), '2026-12-28').some(x => /isure/i.test(x.r.name)), false);
 });
 test('csv dare/avere con preambolo', () => {
   const rows = L.parseCSV('Conto corrente;IT00X\nPeriodo;01/12/2026 - 28/12/2026\n\nData contabile;Data valuta;Dare;Avere;Descrizione\n02/12/2026;01/12/2026;-45,90;;"PAGAMENTO POS 01/12/2026 ORE 18:32 ESSELUNGA MILANO; CARTA *1234"\n10/12/2026;10/12/2026;;1.850,00;BONIFICO STIPENDIO DICEMBRE\n;;;;Saldo finale\n');
@@ -31,7 +34,7 @@ const POS = n => `Pagamenti paesi UE DEL 15/12/26 IN ITALIA A ROMA Valuta EUR Pa
 test('esercenti: nome dopo C/O, negozi diversi restano diversi', () => {
   assert.equal(L.cleanDesc(POS('MENSA UFFICI')), 'Mensa Uffici'); assert.notEqual(L.merchantKey(POS('MENSA UFFICI')), L.merchantKey(POS('LA BOTTEGA')));
   assert.notEqual(L.merchantKey('RISTORANTE PIZZERIA DA GINO'), L.merchantKey('RISTORANTE PIZZERIA IL GOLFO')); assert.equal(L.merchantKey('Paypal Steam 35314369001'), L.merchantKey('Paypal Steam 40293577330'));
-  assert.equal(L.merchantKey('BONIFICO A FAVORE DI MARIO ROSSI CAUSALE CENA'), 'mario rossi'); assert.ok(L.isVague('BONIFICO A FAVORE DI MARIO ROSSI') && L.isVague('PAYPAL') && !L.isVague(POS('LA BOTTEGA')));
+  assert.equal(L.merchantKey('BONIFICO A FAVORE DI MARIO ROSSI CAUSALE CENA'), 'mariorossi'); assert.ok(L.isVague('BONIFICO A FAVORE DI MARIO ROSSI') && L.isVague('PAYPAL') && !L.isVague(POS('LA BOTTEGA')));
 });
 test('da associare: gruppi, regola futura, proposta', () => {
   const st = L.blank(); st.mv = L.prepareRows(st, [1, 2, 3].map(d => ({ date: `2026-12-0${d}`, amt: -600, raw: POS('MENSA UFFICI') })).concat({ date: '2026-12-04', amt: -900, raw: POS('XYZ') }), false).map(r => L.newMove(r, 'imp'));
@@ -90,5 +93,28 @@ test('tag creati senza movimenti', () => { const st = L.blank(); st.tags = ['Cas
 test('bonifici: persone o causali diverse non si uniscono', () => {
   const k = L.merchantKey, B = 'DISPOSIZIONE BONIFICO SEPA ORDINARIO FILIALE CENTRALE ';
   assert.notEqual(k(B + 'ROSSI MARIO AFFITTO'), k(B + 'VERDI ANNA REGALO')); assert.equal(k('BONIFICO A FAVORE DI ROSSI MARIO CAUSALE AFFITTO GENNAIO'), k('BONIFICO A FAVORE DI ROSSI MARIO CAUSALE AFFITTO MARZO'));
-  assert.equal(k('BONIFICO BENEF. ROSSI MARIO CAUSALE X'), 'rossi mario'); assert.ok(L.isVague(B + 'ROSSI MARIO'));
+  assert.equal(k('BONIFICO BENEF. ROSSI MARIO CAUSALE X'), 'rossimario'); assert.ok(L.isVague(B + 'ROSSI MARIO'));
+});
+
+test('addebiti diretti: ogni società per conto suo, senza formato fisso', () => {
+  const D = n => 'ADDEBITO DIRETTO CORE RCUR Prg.Car.: 26334 071-255 Mario Neri IT670010 ' + n + ' - BNLIITRRXXX', k = L.merchantKey, st = L.blank();
+  st.mv = ['VER ISURE ITALIA SRL', 'Engie Italia S.p.A.', 'Fastweb SpA', 'Sky Italia srl'].map((n, i) => ({ id: 'a' + i, date: '2026-12-01', amt: -100, raw: D(n), desc: '', cat: 'casa', src: 'imp' }));
+  L.learnOwn(st); assert.deepEqual(st.own, ['mario', 'neri']); L.setOwn(st);
+  assert.equal(k(D('VER ISURE ITALIA SRL')), k('Sdd VERISURE ITALIA S.R.L. mandato 77')); assert.notEqual(k(D('Engie Italia S.p.A.')), k(D('Fastweb SpA')));
+  assert.equal(L.cleanDesc('ADDEBITO DIRETTO SEPA creditore 123 NERI MARIO Palestra Sole rif 88123'), 'Palestra Sole'); assert.equal(L.cleanDesc('BONIFICO A FAVORE DI NERI ANNA CAUSALE X'), 'Neri Anna');
+  assert.equal(L.cleanDesc('ADDEBITO BONIFICO DA HOME BANKING COND.V.VERDI 26/30 Bonifico Disposto in: Internet Coor.Benef.: IT74 W076 0103 Banca Destinataria: 07601/032-BPPIITRRXXX Cro: 0000028 RISCALDAMENTO'), 'Cond.V.Verdi'); L.setOwn(L.blank());
+});
+
+test('dalla 1.2.1: gruppi mescolati separati, regole e categorie al sicuro', () => {
+  const D = n => 'ADDEBITO DIRETTO CORE RCUR Prg.Car.: 26334 Mario Neri IT670010 ' + n + ' - BNLIITRRXXX', mk = (id, n, cat, desc) => ({ id, date: '2026-12-01', amt: -100, raw: D(n), desc: desc || D(n).slice(0, 80), cat, src: 'imp' });
+  const old = { ...L.blank(), v: 2, rec: [], learned: { '-rcur prg': 'bollette' }, mv: [mk('1', 'Engie Italia S.p.A.', 'bollette'), mk('2', 'Engie Italia S.p.A.', 'bollette'), mk('3', 'VER ISURE ITALIA SRL', 'casa', 'Allarme'), mk('4', 'Fastweb SpA', 'bollette')] }; old.opening = 500;
+  const st = L.validate(JSON.parse(JSON.stringify(old)));
+  assert.equal(st.v, 3); assert.deepEqual(st.mv.map(m => m.cat), ['bollette', 'bollette', 'casa', 'bollette']); assert.deepEqual(st.mv.map(m => m.desc), ['Engie Italia', 'Engie Italia', 'Allarme', 'Fastweb']); assert.equal(L.balance(st), 100);
+  assert.equal(L.guessCat(st, D('Engie Italia S.p.A.'), -1), 'bollette'); assert.equal(L.guessCat(st, D('VER ISURE ITALIA SRL'), -1), L.TODO); assert.equal(L.guessCat(st, D('Sconosciuta SRL'), -1), L.TODO); L.setOwn(L.blank());
+});
+
+test('novità: i negozi del primo estratto carta non sono "nuovi"', () => {
+  const st = L.blank(), add = (d, raw, src) => st.mv.push({ id: L.uid(), date: d, amt: -500, raw, desc: raw, cat: 'svago', src });
+  for (let i = 0; i < 12; i++) add(L.addMonths('2026-01-03', i), 'Libreria Sole', 'imp'); add('2026-12-04', 'Gelateria Luna', 'imp'); add('2026-11-20', 'Negozio Carta', 'card');
+  assert.deepEqual(L.novelty(st, '2026-12').fresh.map(x => x.name), ['Gelateria Luna']); add('2026-05-01', 'Altro Carta', 'card'); assert.equal(L.novelty(st, '2026-12').fresh.length, 2);
 });

@@ -23,7 +23,7 @@ addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url)
 // Anteprima in un solo file
 const one = await build({ ...opt, format: 'iife', write: false, define: { PWA: 'false' } });
 fs.writeFileSync('dist/anteprima.html', `<title>Mon€yPo$</title>
-<meta name="claude:search" content="App in italiano per analizzare uscite, entrate e saldo in banca da telefono, con media dei 12 mesi in ogni grafico, storico di categorie, tag e negozi, budget, associazione in blocco delle categorie e lettura degli estratti di conto e carta da CSV, Excel o PDF. Expense tracker, budget app, gestione spese.">
+<meta name="claude:search" content="App in italiano per analizzare uscite, entrate e saldo in banca da telefono, con media dei 12 mesi in ogni grafico, storico di categorie, tag e negozi, spese ricorrenti rilevate da sole, analisi con flusso del denaro, calendario e confronto tra anni, budget, associazione in blocco delle categorie e lettura degli estratti di conto e carta da CSV, Excel o PDF. Expense tracker, budget app, gestione spese.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>${face('data:font/woff2;base64,' + font.toString('base64'))}${css}:root{--pt:var(--st)}</style>${body}<script>${one.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
 console.log(ver, files.map(f => f + ' ' + (fs.statSync('dist/web/' + f).size / 1024 | 0) + 'k').join(', '), '| anteprima', fs.statSync('dist/anteprima.html').size / 1024 | 0, 'k');

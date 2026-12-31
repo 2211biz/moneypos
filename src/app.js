@@ -10,9 +10,9 @@ const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'lug
 const cap = s => s[0].toUpperCase() + s.slice(1);
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 
-const VERSION = '1.2.1';
+const VERSION = '1.3';
 let st, now = L.today(), undo = null, toastT;
-const ui = { tab: 'home', year: false, ym: now.slice(0, 7), q: '', cat: '', kind: '', limit: 80, by: 'cat', flow: 'out', d: null, span: 'm', hist: 12, tag: '', from: '', to: '', dates: false, sel: null, sort: 'n', todoLimit: 40 };
+const ui = { tab: 'home', year: false, ym: now.slice(0, 7), q: '', cat: '', kind: '', limit: 80, by: 'cat', flow: 'out', d: null, span: 'm', hist: 12, an: 'p', map: 'm', sal: 0, day: '', tag: '', from: '', to: '', dates: false, sel: null, sort: 'n', todoLimit: 40 };
 const cat = id => st.cats.find(c => c.id === id) || { id, name: 'Altro', icon: 'circle-ellipsis', kind: 'out' };
 // Categorie da proporre. Per un accredito ci sono anche quelle di spesa: è un rimborso che le riduce.
 const catGrid = (neg, { cur, sug, off } = {}) => {
@@ -46,7 +46,7 @@ function toast(msg, canUndo, more) {
 }
 
 // ---------- navigazione: ogni schermata è una voce di cronologia, così funzionano indietro e gesti ----------
-const KEEP = ['tab', 'd', 'ym', 'year', 'flow', 'by', 'span', 'hist', 'q', 'cat', 'kind', 'tag', 'from', 'to', 'dates', 'sort', 'limit', 'todoLimit'];
+const KEEP = ['tab', 'd', 'ym', 'year', 'flow', 'by', 'span', 'hist', 'q', 'cat', 'kind', 'tag', 'from', 'to', 'dates', 'sort', 'limit', 'todoLimit', 'an', 'map', 'sal', 'day'];
 const view = () => JSON.parse(JSON.stringify(Object.fromEntries(KEEP.map(k => [k, ui[k]]))));
 let HX = { get s() { return history.state; }, push: s => history.pushState(s, ''), set: s => history.replaceState(s, ''), back: () => history.back() };
 const memory = () => { const m = [{ i: 0 }]; return { get s() { return m.at(-1); }, push: s => m.push(s), set: s => { m[m.length - 1] = s; }, back: () => { if (m.length > 1) { m.pop(); setTimeout(() => popped(m.at(-1))); } } }; };
@@ -76,15 +76,15 @@ function go(tab, set = {}) {
 }
 
 // ---------- schermate ----------
-const TABS = [['home', 'Riepilogo', 'layout-dashboard'], ['list', 'Movimenti', 'list'], ['add', 'Carica', 'file-up'], ['budget', 'Budget', 'target'], ['more', 'Altro', 'ellipsis']];
+const TABS = [['home', 'Riepilogo', 'layout-dashboard'], ['list', 'Movimenti', 'list'], ['add', 'Carica', 'file-up'], ['an', 'Analisi', 'chart-column'], ['more', 'Altro', 'ellipsis']];
 function render() {
   const y = scrollY; keep();
   $('#nav').innerHTML = TABS.map(([id, n, i]) => id === 'add'
     ? `<button class="plus" data-act="import" aria-label="Carica estratto conto">${ic(i)}<span>${n}</span></button>`
-    : `<button data-act="tab" data-id="${id}" ${ui.tab === id || (id === 'home' && ['todo', 'detail'].includes(ui.tab)) ? 'aria-current="page"' : ''}>${ic(i)}<span>${n}</span></button>`).join('');
-  CH = {}; $('#app').innerHTML = { home, list, budget, more, todo, detail }[ui.tab]();
+    : `<button data-act="tab" data-id="${id}" ${ui.tab === id || (id === 'home' && ['todo', 'detail'].includes(ui.tab)) || (id === 'an' && ['budget', 'fixed'].includes(ui.tab)) ? 'aria-current="page"' : ''}>${ic(i)}<span>${n}</span></button>`).join('');
+  CH = {}; RC = null; $('#app').innerHTML = { home, list, budget, more, todo, detail, an, fixed }[ui.tab]();
   $('#nav').hidden = !!ui.sel;
-  charts(); scrollTo(0, y);
+  charts(); for (const h of $$('[data-end]')) h.scrollLeft = 1e4; scrollTo(0, y);
 }
 const top = (title, right) => `<header class="top"><div class="bar">${(HX.s?.i || 0) > 0 ? `<button class="sq" data-act="back" aria-label="Indietro">${ic('arrow-left')}</button>` : '<span class="sq"></span>'}<h1>${title}</h1>${right || '<span class="sq"></span>'}</div></header>`;
 const when = (extra = '') => `<div class="when"><div class="pill"><button data-act="prev" aria-label="Periodo precedente">${ic('chevron-left')}</button><button data-act="pickym" aria-label="Scegli il periodo">${periodName()}</button><button data-act="next" aria-label="Periodo successivo">${ic('chevron-right')}</button></div>${extra}</div>`;
@@ -107,11 +107,11 @@ const says = (v, r, tail) => near(v, r) ? (tail === 'del solito' ? 'In linea con
 const cardGap = () => { const u = L.cardUntil(st), p = ui.year ? now.slice(0, 7) : ui.ym; return u && (!ui.year || ui.ym.slice(0, 4) === now.slice(0, 4)) && p > u.slice(0, 7) && p <= now.slice(0, 7) ? `<p class="inf">${ic('credit-card')}<span>Le spese con carta di ${monthName(p)} arrivano con il prossimo estratto: per ora il ${ui.year ? 'totale' : 'mese'} sembra più basso.</span></p>` : ''; };
 
 function home() {
-  if (!st.mv.length && !st.rec.length) return `${top('Mon€yPo$')}<section class="display empty"><h1>Vediamo dove vanno i soldi</h1><p>Carica l’estratto conto della tua banca: l’app riconosce i movimenti, li ordina e li confronta nel tempo.</p></section>
+  if (!st.mv.length) return `${top('Mon€yPo$')}<section class="display empty"><h1>Vediamo dove vanno i soldi</h1><p>Carica l’estratto conto della tua banca: l’app riconosce i movimenti, li ordina e li confronta nel tempo.</p></section>
     <section class="body stackb"><button class="btn main" data-act="import">${ic('file-up')}Carica estratto conto</button>
     <button class="btn" data-act="demo">Prova con dati di esempio</button>
     <p class="hint">CSV, Excel o PDF. Il file viene letto qui sul telefono e non viene inviato a nessuno.</p></section>`;
-  const t = L.totals(st, period()), u = refOf(), f = ui.flow, v = t[f], up = upcoming(), pend = L.pendingCard(st), avg = L.usual(st, ui.year ? ui.ym.slice(0, 4) + '-01' : ui.ym);
+  const t = L.totals(st, period()), u = refOf(), f = ui.flow, v = t[f], pend = L.pendingCard(st), avg = L.usual(st, ui.year ? ui.ym.slice(0, 4) + '-01' : ui.ym);
   const tile = (k, n) => `<button data-act="flow" data-id="${k}" aria-pressed="${f === k}"><span>${n}</span><strong>${eur(t[k])}</strong></button>`;
   return `${top('Mon€yPo$')}<section class="display">${when(spanSeg())}
     <div class="duo" role="group">${tile('out', 'Uscite')}${tile('in', 'Entrate')}</div>${u ? vs(v, u[f], u.txt, IN()) : ''}
@@ -119,31 +119,25 @@ function home() {
     ${pend ? `<p class="pend">${eur(pend)} di spese con carta non ancora addebitate: entreranno nel saldo con l’addebito.</p>` : ''}</section>
   <section class="body">
     ${st.demo ? `<div class="note">${ic('triangle-alert')}<p>Stai vedendo dati di esempio.</p><button class="lnk" data-act="wipe-demo">Svuota e inizia</button></div>` : ''}
-    ${todoCard()}${cardGap()}
+    ${todoCard()}${cardGap()}${fixedCard()}
     ${ui.year || IN() ? '' : `<article><h2>${paceTitle(v, u)}</h2>${chart('pace', pace, 220)}</article>`}
     <article><h2>${IN() ? 'Da dove vengono i soldi' : 'Dove vanno i soldi'}</h2><div class="lseg">${seg('by', [['cat', 'Categorie'], ['tag', 'Tag']], ui.by)}</div>${ui.by === 'tag' ? tagRows(t, u) : catRows(t, u)}</article>
     <article><h2>${IN() ? 'Entrate' : 'Uscite'}, ${ui.year ? `mesi del ${ui.ym.slice(0, 4)}` : 'ultimi 12 mesi'}</h2>${chart('m12', el => { const s = new Map(L.series(st, () => true, f).map(x => [x.ym, x.v])); bars(el, { data: span12().map(ym => ({ ym, v: s.get(ym) || 0 })), ref: avg?.[f], months: avg?.months, inc: IN(), sel: ui.year ? '' : ui.ym }); }, 200)}</article>
     <article><h2>Entrate e uscite a confronto</h2><p class="keys"><span class="k in"></span>Entrate <span class="k out"></span>Uscite ${avg ? `<span class="rk"></span>${cap(avgName(avg.months))}` : ''}</p>${chart('flow', el => flow(el, avg), 190)}${flowTable()}</article>
-    ${up.length ? `<article><h2>In arrivo nei prossimi 30 giorni</h2><ul class="rows">${up.map(x => `<li class="row"><span class="ci">${ic(cat(x.r.cat).icon)}</span><span class="t"><b>${esc(x.r.desc)}</b><small>${shortDate(x.d)}</small></span><span class="a ${x.r.amt > 0 ? 'pos' : ''}">${eur(x.r.amt, 1)}</span></li>`).join('')}</ul></article>` : ''}
   </section>`;
 }
 const span12 = () => ui.year ? Array.from({ length: 12 }, (_, i) => `${ui.ym.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`) : Array.from({ length: 12 }, (_, i) => shiftYm(ui.ym, i - 11));
-function upcoming() {
-  const lim = L.addDays(now, 30), out = [];
-  for (const r of st.rec) if (!r.paused) for (const d of L.occurrences(r, now, lim)) out.push({ r, d });
-  return out.sort((a, b) => a.d < b.d ? -1 : 1);
-}
 const paceTitle = (v, u) => !u ? 'Spesa giorno per giorno' : says(v, u.out, 'del solito') + (dayCut(ui.ym) && !near(v, u.out) ? ' a questo punto' : '');
 function todoCard() {
   const g = L.groups(st); if (!g.length) return '';
   return `<button class="todo" data-act="todo">${ic('tags')}<span><b>${plural(g.reduce((s, x) => s + x.n, 0), 'movimento da associare', 'movimenti da associare')}</b><small>${plural(g.length, 'descrizione', 'descrizioni')}, le più frequenti per prime</small></span>${ic('chevron-right')}</button>`;
 }
 // Righe a barre con la tacca di "di solito". items: [{id,name,icon,v,ref,act}]
-function rowBars(items, total, u, inc) {
+function rowBars(items, total, u, inc) { // u.quiet: solo la tacca, senza testo
   if (!items.length) return `<p class="hint">Niente in questo periodo.</p>`;
   const max = Math.max(1, ...items.map(x => Math.max(x.v, x.ref || 0))), has = items.some(x => x.ref != null);
-  return `<ul class="bars ${inc ? 'inc' : ''}">${items.map(x => `<li><${x.act ? `button data-act="${x.act}" data-id="${esc(x.id)}"` : 'div'}><span class="ci">${ic(x.icon)}</span><span class="n">${esc(x.name)}</span><span class="v">${eur(x.v)}</span><span class="pc">${total > 0 ? Math.max(0, Math.round(x.v / total * 100)) + '%' : ''}</span>
-    <span class="tr ${x.grey ? 'no' : ''}"><i style="width:${x.v > 0 ? Math.max(1, x.v / max * 100) : 0}%"></i>${x.ref > 0 ? `<em style="left:${x.ref / max * 100}%"></em>` : ''}</span>${x.ref != null ? `<span class="us">${x.ref > 0 ? `${u.row} ${eur0(x.ref)}` : u.none} ${delta(x.v, x.ref, inc)}</span>` : ''}</${x.act ? 'button' : 'div'}></li>`).join('')}</ul>${has ? `<p class="hint keyl"><i class="rk"></i>${u.key}.</p>` : ''}`;
+  return `<ul class="bars ${inc ? 'inc' : ''}">${items.map(x => `<li><${x.act ? `button data-act="${x.act}" data-id="${esc(x.id)}"` : 'div'}><span class="ci">${x.icon ? ic(x.icon) : ''}</span><span class="n">${esc(x.name)}</span><span class="v">${eur(x.v)}</span><span class="pc">${total > 0 ? Math.max(0, Math.round(x.v / total * 100)) + '%' : ''}</span>
+    <span class="tr ${x.grey ? 'no' : ''}"><i style="width:${x.v > 0 ? Math.max(1, x.v / max * 100) : 0}%"></i>${x.ref > 0 ? `<em style="left:${x.ref / max * 100}%"></em>` : ''}</span>${x.ref != null && !u.quiet ? `<span class="us">${x.ref > 0 ? `${u.row} ${eur0(x.ref)}` : u.none} ${delta(x.v, x.ref, inc)}</span>` : ''}</${x.act ? 'button' : 'div'}></li>`).join('')}</ul>${has ? `<p class="hint keyl"><i class="rk"></i>${u.key}.</p>` : ''}`;
 }
 const merge = (a, b, min = 500) => [...new Set([...Object.keys(a), ...Object.keys(b || {}).filter(k => b[k] >= min)])].map(k => ({ k, v: a[k] || 0, ref: b ? b[k] || 0 : null })).sort((x, y) => y.v - x.v || y.ref - x.ref);
 const catRows = (t, u, f = ui.flow) => { const k = f === 'in' ? 'inBy' : 'by'; return rowBars(merge(t[k], u?.[k]).map(x => ({ ...x, id: x.k, name: cat(x.k).name, icon: cat(x.k).icon, act: x.k === L.TODO ? 'todo' : 'cat' })), t[f], u, f === 'in'); };
@@ -195,7 +189,7 @@ function yearsArt(s, inc, end) {
 }
 const mvRow = (m, eff = L.effective(st)) => {
   const c = cat(m.cat), a = eff(m), on = ui.sel?.has(m.id), dim = c.neutral || (m.card && !a), day = ui.tab === 'list' ? '' : `${shortDate(m.date)} ${m.date.slice(0, 4)}, `;
-  const info = m.card ? (a ? `Carta, restano ${eur(-a)} da dettagliare` : 'Addebito carta, già dettagliato') : `${esc(c.name)}${c.neutral ? ', non conteggiato' : ''}${m.amt > 0 && c.kind === 'out' ? ', rimborso' : ''}${m.rec ? ', ricorrente' : ''}`;
+  const info = m.card ? (a ? `Carta, restano ${eur(-a)} da dettagliare` : 'Addebito carta, già dettagliato') : `${esc(c.name)}${c.neutral ? ', non conteggiato' : ''}${m.amt > 0 && c.kind === 'out' ? ', rimborso' : ''}`;
   return `<li><button class="row" data-act="${ui.sel ? 'pick' : 'edit'}" data-id="${esc(m.id)}" ${ui.sel ? `aria-pressed="${!!on}"` : ''}><span class="ci ${on ? 'on' : ''}">${ic(on ? 'check' : m.card ? 'credit-card' : c.icon)}</span><span class="t"><b>${esc(m.desc || c.name)}</b><small>${day}${info}</small>${m.tags ? `<span class="tg">${m.tags.map(t => `<i>${esc(t)}</i>`).join('')}</span>` : ''}</span><span class="a ${dim ? 'dim' : m.amt > 0 ? 'pos' : ''}">${eur(m.amt, 1)}</span></button></li>`;
 };
 
@@ -321,13 +315,11 @@ function budget() {
 }
 
 function more() {
-  const recs = st.rec.slice().sort((a, b) => (L.nextDue(a, now) || '9') < (L.nextDue(b, now) || '9') ? -1 : 1);
   const it = (act, icon, t, s, x = '') => `<li><button class="row" data-act="${act}"><span class="ci">${ic(icon)}</span><span class="t"><b>${t}</b><small>${s}</small></span>${x}</button></li>`;
   return `${top('Altro')}<section class="body">
-  <article><h2>Spese ed entrate ricorrenti</h2>${recs.length ? `<ul class="rows">${recs.map(r => { const d = L.nextDue(r, now); return `<li><button class="row" data-act="rec" data-id="${esc(r.id)}"><span class="ci">${ic(cat(r.cat).icon)}</span><span class="t"><b>${esc(r.desc)}</b><small>${L.FREQ[r.freq]}${r.paused ? ', in pausa' : d ? `, prossima ${shortDate(d)}` : ', terminata'}</small></span><span class="a ${r.amt > 0 ? 'pos' : ''}">${eur(r.amt, 1)}</span></button></li>`; }).join('')}</ul>` : '<p class="hint">Affitto, abbonamenti, stipendio: si registrano da soli alla scadenza.</p>'}
-  <button class="btn" data-act="rec">${ic('plus')}Aggiungi ricorrente</button></article>
   <article><h2>Organizza</h2><ul class="rows">
   ${it('todo', 'tags', 'Da associare', (n => n ? plural(n, 'movimento senza categoria', 'movimenti senza categoria') : 'Tutto associato')(st.mv.filter(m => m.cat === L.TODO).length))}
+  ${it('fixed', 'calendar-clock', 'Ricorrenti', 'Ricavate dal tuo storico, solo informative')}
   ${it('tagsheet', 'tag', 'Tag', plural(L.tagList(st).length, 'tag', 'tag'))}
   ${it('cards', 'credit-card', 'Carta di credito', st.stm.length ? plural(st.stm.length, 'estratto caricato', 'estratti caricati') : 'Dettaglia l’addebito mensile')}
   ${it('cats', 'tags', 'Categorie', `${st.cats.length} categorie`)}</ul></article>
@@ -341,6 +333,111 @@ function more() {
   ${it('opening', 'wallet', 'Saldo di partenza', 'Quanto avevi in banca prima del primo movimento', `<span class="a">${eur(st.opening)}</span>`)}
   ${it('wipe', 'trash-2', 'Cancella tutto', 'Riporta l’app a zero')}</ul></article>
   <p class="hint">Nessun account e nessun collegamento alla banca: tutto resta su questo telefono. Se cancelli l’app perdi i dati, quindi salva un backup ogni tanto.</p><p class="hint">Versione ${VERSION}</p></section>`;
+}
+
+// ---------- ricorrenti: previsione ricavata dallo storico, mai nei calcoli ----------
+let RC = null; const rc = () => (RC ||= L.recurring(st));
+const about = r => (r.sure ? '' : 'circa ') + eur(Math.abs(r.amt));
+const expSum = (ex, ym, sg) => ex.filter(x => x.ym === ym && (sg < 0 ? x.r.amt < 0 : x.r.amt > 0)).reduce((t, x) => t + Math.abs(x.r.amt), 0);
+function fixedCard() {
+  const ex = L.expected(rc(), now), a = now.slice(0, 7), b = shiftYm(a, 1), v = expSum(ex, a, -1), w = expSum(ex, b, -1); if (!v && !w) return '';
+  return `<button class="todo plain" data-act="fixed">${ic('calendar-clock')}<span><b>Spese fisse in arrivo</b><small>${v ? `${eur0(v)} entro fine ${monthName(a)}, ` : ''}${eur0(w)} a ${monthName(b)}</small></span>${ic('chevron-right')}</button>`;
+}
+function fixed() {
+  const all = rc(), ex = L.expected(all, now), a = now.slice(0, 7), b = shiftYm(a, 1), live = all.filter(x => x.live && !x.hidden), hid = all.filter(x => x.hidden), out = live.filter(x => x.amt < 0), per = Math.round(out.reduce((t, x) => t - x.amt / x.p, 0)), u = L.usual(st, a), ups = live.filter(x => x.up && x.up.date > L.addMonths(now, -12));
+  const row = x => `<li><button class="row" data-act="rec" data-id="${esc(x.r.id)}"><span class="ci">${ic(cat(x.r.cat).icon)}</span><span class="t"><b>${esc(x.r.name)}</b><small>${x.late ? `Attesa dal ${shortDate(x.date)}` : `Intorno al ${shortDate(x.date)}`}</small></span><span class="a ${x.r.amt > 0 ? 'pos' : ''}">${x.r.sure ? '' : '<small>circa </small>'}${eur(x.r.amt, 1)}</span></button></li>`;
+  const month = ym => { const l = ex.filter(x => x.ym === ym); return `<article><h2>${ym === a ? `Resto di ${monthName(ym)}` : cap(monthName(ym))}</h2>${l.length ? `<ul class="rows">${l.map(row).join('')}</ul>` : `<p class="hint">Nessuna scadenza attesa.</p>`}</article>`; };
+  return `${top('Ricorrenti')}<section class="display"><div class="duo still"><div><span>Resto di ${monthName(a)}</span><strong>${eur(expSum(ex, a, -1))}</strong></div><div><span>${cap(monthName(b))}</span><strong>${eur(expSum(ex, b, -1))}</strong></div></div>
+    ${expSum(ex, b, 1) ? `<p class="vs">Entrate attese a ${monthName(b)}: <b>${eur(expSum(ex, b, 1))}</b></p>` : ''}<p class="pend">Previsione ricavata dal tuo storico. Non entra nel saldo né nelle analisi.</p></section>
+  <section class="body">${live.length ? `${month(a)}${month(b)}
+    ${per ? `<article><h2>Il fisso pesa ${eur0(per)} al mese</h2>${u ? `<div class="share"><i style="width:${Math.min(100, per / Math.max(1, u.out) * 100)}%"></i></div><p class="hint">È il ${Math.round(per / Math.max(1, u.out) * 100)}% di quanto spendi di solito in un mese (${eur0(u.out)}). In un anno fanno ${eur0(per * 12)}.</p>` : `<p class="hint">In un anno fanno ${eur0(per * 12)}.</p>`}</article>` : ''}
+    ${ups.length ? `<article><h2>Prezzi cambiati nell’ultimo anno</h2>${upList(ups)}</article>` : ''}
+    <article><h2>Tutte le ricorrenti</h2><ul class="rows">${live.map(x => `<li><button class="row" data-act="rec" data-id="${esc(x.id)}"><span class="ci">${ic(cat(x.cat).icon)}</span><span class="t"><b>${esc(x.name)}</b><small>${L.PERIODS[x.p]}, ${eur0(Math.abs(x.amt) * 12 / x.p)} l’anno</small></span><span class="a ${x.amt > 0 ? 'pos' : ''}">${x.sure ? '' : '<small>circa </small>'}${eur(x.amt, 1)}</span></button></li>`).join('')}</ul></article>` : '<p class="hint">Non ho ancora trovato spese che si ripetono con regolarità. Servono alcuni mesi di movimenti.</p>'}
+    <button class="btn" data-act="addrec">${ic('plus')}Aggiungi una voce</button>
+    ${hid.length ? `<details><summary>${ic('list')}Nascoste (${hid.length})</summary><ul class="rows">${hid.map(x => `<li><button class="row" data-act="rec" data-id="${esc(x.id)}"><span class="t"><b>${esc(x.name)}</b><small>${L.PERIODS[x.p]}</small></span><span class="a dim">${eur(x.amt, 1)}</span></button></li>`).join('')}</ul></details>` : ''}</section>`;
+}
+const upList = l => `<ul class="rows">${l.map(x => `<li><button class="row" data-act="rec" data-id="${esc(x.id)}"><span class="ci">${ic(cat(x.cat).icon)}</span><span class="t"><b>${esc(x.name)}</b><small>Da ${eur(x.up.from)} a ${eur(x.up.to)}, dal ${shortDate(x.up.date)} ${x.up.date.slice(0, 4)}</small></span>${delta(x.up.to, x.up.from, x.amt > 0) || ''}</button></li>`).join('')}</ul>`;
+function recSheet(id) {
+  const x = rc().find(q => q.id === id); if (!x) return;
+  const set = new Set(x.ids), l = st.mv.filter(m => set.has(m.id)).sort((a, b) => a.date < b.date ? 1 : -1);
+  const d = sheet(x.name, `<div class="mhead"><strong class="${x.amt > 0 ? 'pos' : ''}">${about(x)}</strong><span>${L.PERIODS[x.p]}, di solito intorno al giorno ${x.day}</span></div>
+    ${x.sure ? '' : `<p class="hint">Importo variabile: ultimamente tra ${eur(x.min)} e ${eur(x.max)}.</p>`}<h3>Ultimi pagamenti</h3><ul class="rows">${l.slice(0, 6).map(m => `<li class="row"><span class="t"><b>${shortDate(m.date)} ${m.date.slice(0, 4)}</b></span><span class="a">${eur(m.amt, 1)}</span></li>`).join('')}</ul>
+    ${x.forced ? `<h3>Quanto spesso</h3><div class="wrap">${Object.entries(L.PERIODS).map(([p, n]) => `<button data-p="${p}" aria-pressed="${+p === x.p}">${n}</button>`).join('')}</div>` : ''}
+    <button class="btn" id="go">${ic('chart-column')}Andamento di questa voce</button><button class="btn delb" id="hide">${x.hidden ? 'Mostra di nuovo tra le ricorrenti' : x.forced ? 'Togli dalle ricorrenti' : 'Non è una spesa ricorrente'}</button>`);
+  d.addEventListener('click', e => {
+    const p = e.target.closest('[data-p]'); if (p) { snap(); st.fix.add[x.k] = +p.dataset.p; d.close(); commit('Frequenza aggiornata', true); }
+    if (e.target.closest('#go')) { d.close(); ui.year = false; openDetail('shop', x.k); }
+    if (e.target.closest('#hide')) { snap(); if (x.hidden) st.fix.hide = st.fix.hide.filter(h => h !== x.id); else if (x.forced) delete st.fix.add[x.k]; else st.fix.hide.push(x.id); d.close(); commit(x.hidden ? 'Di nuovo tra le ricorrenti' : 'Tolta dalle ricorrenti. I movimenti restano.', true); }
+  });
+}
+function addRec() {
+  const have = new Set(rc().filter(x => x.live && !x.hidden).map(x => x.k)), g = L.groups(st, m => !m.card && m.cat !== 'prelievi').filter(x => !have.has(x.k) && x.k[1] !== '~').sort((a, b) => a.last < b.last ? 1 : -1);
+  const d = sheet('Aggiungi una voce', `<div class="stackb"><p class="hint">Scegli una voce già presente nei tuoi movimenti.</p><label class="search">${ic('search')}<input id="rq" type="search" placeholder="Cerca" autocomplete="off" aria-label="Cerca"></label><ul class="rows" id="rl"></ul></div>`, 'full');
+  const paint = q => { $('#rl', d).innerHTML = g.filter(x => !q || L.norm(x.name).includes(L.norm(q))).slice(0, 40).map(x => `<li><button class="row" data-k="${esc(x.k)}"><span class="t"><b>${esc(x.name)}</b><small>${plural(x.n, 'movimento', 'movimenti')}, ultimo ${shortDate(x.last)} ${x.last.slice(0, 4)}</small></span></button></li>`).join('') || '<li class="hint">Nessuna voce con questo nome.</li>'; };
+  paint(''); $('#rq', d).oninput = e => paint(e.target.value);
+  d.addEventListener('click', e => { const b = e.target.closest('[data-k]'), p = e.target.closest('[data-p]');
+    if (b) $('.in', d).innerHTML = `<h3>${esc(g.find(x => x.k === b.dataset.k).name)}: quanto spesso?</h3><div class="wrap">${Object.entries(L.PERIODS).map(([p, n]) => `<button data-p="${p}" data-q="${esc(b.dataset.k)}">${n}</button>`).join('')}</div>`;
+    if (p) { snap(); st.fix.add[p.dataset.q] = +p.dataset.p; st.fix.hide = st.fix.hide.filter(h => h !== p.dataset.q); d.close(); commit('Aggiunta alle ricorrenti', true); } });
+}
+
+// ---------- analisi ----------
+const need = '<p class="hint">Servono almeno 3 mesi completi di movimenti per calcolare il confronto.</p>';
+function an() {
+  if (!st.mv.length) return `${top('Analisi')}<section class="body stackb"><h2>Ancora niente da analizzare</h2><p class="hint">Carica un estratto conto per iniziare.</p><button class="btn main" data-act="import">${ic('file-up')}Carica estratto conto</button></section>`;
+  const ex = L.expected(rc(), now), nx = shiftYm(now.slice(0, 7), 1), ids = Object.keys(st.budgets), bt = ids.length ? L.totals(st, now.slice(0, 7)) : null, left = bt ? ids.reduce((s, k) => s + st.budgets[k] - (bt.by[k] || 0), 0) : 0;
+  return `${top('Analisi')}<section class="display">${seg('an', [['p', 'Periodo'], ['t', 'Nel tempo'], ['h', 'Abitudini']], ui.an)}${ui.an === 'p' ? `<div class="gapt">${when(spanSeg())}</div>` : ''}</section><section class="body">
+    ${ui.an === 'p' ? `<div class="two lk"><button data-act="fixed">${ic('calendar-clock')}<b>Ricorrenti</b><small>${eur0(expSum(ex, nx, -1))} a ${monthName(nx)}</small></button><button data-act="budget">${ic('target')}<b>Budget</b><small>${bt ? (left >= 0 ? `Restano ${eur0(left)}` : `Superato di ${eur0(-left)}`) : 'Da impostare'}</small></button></div>${cardGap()}` : ''}
+    ${{ p: anPeriod, t: anTime, h: anHabits }[ui.an]()}</section>`;
+}
+function anPeriod() {
+  const t = L.totals(st, period()), u = refOf(), cur = !ui.year && ui.ym === now.slice(0, 7), skip = L.neutralSet(st), eff = L.effective(st), side = L.sideOf(st);
+  const top10 = st.mv.filter(m => m.date.startsWith(period()) && !skip.has(m.cat) && eff(m) < 0 && side(m.cat, eff(m)) === 'out').sort((a, b) => eff(a) - eff(b)).slice(0, 10);
+  return `<article><h2>${u ? `Cosa è cambiato: ${says(t.out, u.out, u.tail).replace(/^In/, 'in').replace(/^Come/, 'come')}` : 'Cosa è cambiato'}</h2>${u ? cascade(t, u) : need}</article>
+    ${cur ? forecast(t) : ''}
+    <article><h2>Il percorso dei soldi</h2>${t.in + t.out > 0 ? chart('sank', el => sankey(el, t), 320) : '<p class="hint">Niente in questo periodo.</p>'}</article>
+    ${fixVar()}
+    <article><h2>Le spese più grandi</h2>${top10.length ? `<ul class="rows">${top10.map(m => mvRow(m, eff)).join('')}</ul>` : '<p class="hint">Niente in questo periodo.</p>'}</article>`;
+}
+// Dalla spesa abituale a quella attuale, un gradino per categoria
+function cascade(t, u) {
+  const l = merge(t.by, u.by, 1).map(x => ({ n: cat(x.k).name, icon: cat(x.k).icon, id: x.k, d: x.v - x.ref })).filter(x => Math.abs(x.d) >= 100).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)), big = l.slice(0, 7), rest = l.slice(7).reduce((s, x) => s + x.d, 0) + (t.out - u.out - l.reduce((s, x) => s + x.d, 0));
+  big.sort((a, b) => b.d - a.d); if (Math.abs(rest) >= 100) big.push({ n: 'Tutto il resto', icon: 'circle-ellipsis', d: rest });
+  let c = u.out; const pts = [c, ...big.map(x => (c += x.d))], lo = Math.min(...pts, t.out), hi = Math.max(...pts, t.out), pad = Math.max(1, (hi - lo) * .06), X = v => (v - lo + pad) / (hi - lo + 2 * pad) * 100;
+  c = u.out; const end = (n, v, cls) => `<li class="cs"><div><span class="n"><b>${n}</b></span><span class="v">${eur(v)}</span><span class="tr"><em class="${cls}" style="left:${X(v)}%"></em></span></div></li>`;
+  return `<ul class="bars casc">${end(cap(u.txt.replace(/,$/, '')), u.out, 'r')}${big.map(x => { const a = c; c += x.d; return `<li><${x.id ? `button data-act="${x.id === L.TODO ? 'todo' : 'cat'}" data-id="${esc(x.id)}"` : 'div'}><span class="ci">${ic(x.icon)}</span><span class="n">${esc(x.n)}</span><span class="v">${eur0(x.d).replace(/^(?!−)/, '+')}</span><span class="tr"><i class="${x.d > 0 ? 'up' : 'dn'}" style="left:${X(Math.min(a, c))}%;width:${Math.max(.8, Math.abs(X(c) - X(a)))}%"></i></span></${x.id ? 'button' : 'div'}></li>`; }).join('')}${end(ui.year ? ui.ym.slice(0, 4) : cap(monthName(ui.ym)), t.out, 'n')}</ul><p class="hint">Ogni gradino parte da dove finisce il precedente: in arancio ciò che è salito, in verde ciò che è sceso.</p>`;
+}
+function forecast(t) {
+  const lb = L.lastBank(st), D = lb.startsWith(ui.ym) ? +lb.slice(8) : 0, full = L.usual(st, ui.ym), n = L.daysIn(+ui.ym.slice(0, 4), +ui.ym.slice(5)); if (!D || !full || D >= n) return '';
+  const part = L.usual(st, ui.ym, D), fx = expSum(L.expected(rc(), now), ui.ym, -1), rest = Math.max(fx, full.out - part.out), tot = t.out + rest, max = Math.max(tot, full.out), w = v => v / max * 100;
+  return `<article><h2>Fine ${monthName(ui.ym)}: circa ${eur0(tot)}</h2><div class="stackbar"><i style="width:${w(t.out)}%"></i><i class="b" style="width:${w(fx)}%"></i><i class="c" style="width:${w(rest - fx)}%"></i><em style="left:${w(full.out)}%"></em></div><p class="keys"><span class="ky"><span class="k out"></span>Speso ${eur0(t.out)}</span>${fx ? `<span class="ky"><span class="k f2"></span>Fisse attese ${eur0(fx)}</span>` : ''}${rest - fx > 0 ? `<span class="ky"><span class="k f3"></span>Altre spese abituali ${eur0(rest - fx)}</span>` : ''}<span class="ky"><span class="rk"></span>Di solito ${eur0(full.out)}</span></p><p class="hint">È una stima sui movimenti caricati fino al ${shortDate(lb)}.</p></article>`;
+}
+function fixVar() {
+  const F = new Set(rc().filter(x => !x.hidden && x.amt < 0).flatMap(x => x.ids)), a = new Map(L.series(st, m => F.has(m.id), 'out').map(x => [x.ym, x.v])), b = new Map(L.series(st, () => true, 'out').map(x => [x.ym, x.v])), l = span12().map(ym => ({ ym, a: a.get(ym) || 0, b: b.get(ym) || 0 })), P = l.filter(x => x.ym.startsWith(period())), fa = P.reduce((s, x) => s + x.a, 0), fb = P.reduce((s, x) => s + x.b, 0); if (!F.size) return '';
+  const ms = L.refMonths(st, ui.year ? ui.ym.slice(0, 4) + '-01' : ui.ym), ref = ms.length ? Math.round(ms.reduce((s, y) => s + (a.get(y) || 0), 0) / ms.length) : null;
+  return `<article><h2>${fb > 0 ? `Il ${Math.round(fa / fb * 100)}% della spesa è fisso` : 'Fisso e variabile'}</h2><p class="keys"><span class="ky"><span class="k fx"></span>Fisso ${eur0(fa)}</span><span class="ky"><span class="k out"></span>Variabile ${eur0(fb - fa)}</span>${ref ? `<span class="ky"><span class="rk"></span>Fisso medio ${eur0(ref)}</span>` : ''}</p>${chart('fv', el => stacked(el, l, ref), 190)}</article>`;
+}
+function anTime() {
+  const s12 = Array.from({ length: 12 }, (_, i) => shiftYm(now.slice(0, 7), i - 11)), ys = [...new Set(st.mv.map(m => m.date.slice(0, 4)))].sort(), bal = L.balances(st), u = L.usual(st, now.slice(0, 7)), save = u ? u.in - u.out : null;
+  const cols = ui.map === 'm' ? s12 : ys.slice(-7), T = cols.map(c => L.totals(st, c)), kc = st.cats.filter(c => c.kind === 'out' && T.some(t => (t.by[c.id] || 0) > 0)).concat(T.some(t => t.by[L.TODO] > 0) ? [cat(L.TODO)] : []).map(c => ({ c, v: T.map(t => t.by[c.id] || 0) })).sort((a, b) => b.v.reduce((x, y) => x + y) - a.v.reduce((x, y) => x + y));
+  const full = new Set(L.fullMonths(st)), avY = ys.filter(y => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, '0')}`).every(m => full.has(m))), avg = id => ui.map === 'm' ? u && (id ? u.by[id] || 0 : u.out) : avY.length ? avY.reduce((s, y) => s + (id ? L_y(y).by[id] || 0 : L_y(y).out), 0) / avY.length : null;
+  const memo = {}, L_y = y => (memo[y] ||= T[cols.indexOf(y)] || L.totals(st, y)), num = v => v > 0 ? Math.round(v / 100).toLocaleString('it-IT') : '·';
+  const row = (name, vals, id) => { const mx = Math.max(1, ...vals), a = avg(id); return `<tr><th scope="row">${name}</th>${vals.map((v, i) => `<td>${id && id !== L.TODO ? `<button data-act="cell" data-id="${esc(id)}|${cols[i]}" style="--p:${v > 0 ? Math.round(12 + v / mx * 88) : 0}%">${num(v)}</button>` : `<b>${num(v)}</b>`}</td>`).join('')}<td class="av">${a == null ? '' : num(a)}</td></tr>`; };
+  return `<article><h2>${save == null ? 'Quanto resta ogni mese' : save >= 0 ? `Di solito restano ${eur0(save)} al mese` : `Di solito mancano ${eur0(-save)} al mese`}</h2>${save > 0 && u.in ? `<p class="hint">È il ${Math.round(save / u.in * 100)}% delle entrate.</p>` : ''}${chart('sav', el => diverge(el, s12.map(ym => { const t = L.totals(st, ym); return { ym, v: t.in - t.out }; }), save), 210)}</article>
+    <article><h2>Saldo in banca</h2><div class="lseg">${seg('sal', [[12, '12 mesi'], [24, '24 mesi'], [0, 'Tutto']], ui.sal)}</div>${chart('sal', el => area(el, ui.sal ? bal.slice(-ui.sal) : bal), 220)}</article>
+    <article><h2>Categorie nel tempo</h2><div class="lseg">${seg('map', [['m', 'Ultimi 12 mesi'], ['y', 'Anno su anno']], ui.map)}</div><div class="heat" data-end><table><thead><tr><th></th>${cols.map(c => `<th>${ui.map === 'm' ? monthName(c).slice(0, 3) : c}</th>`).join('')}<th class="av">media</th></tr></thead><tbody>${row('Totale', T.map(t => t.out))}${kc.map(x => row(esc(x.c.name), x.v, x.c.id)).join('')}</tbody></table></div><p class="hint">Importi in euro. In ogni riga il colore è più intenso dove hai speso di più. Tocca una cella per aprirla.${ui.map === 'y' && ys.at(-1) === now.slice(0, 4) ? ` La media conta solo gli anni completi.` : ''}</p></article>`;
+}
+function anHabits() {
+  const ym = ui.ym, F = new Set(rc().filter(x => !x.hidden).flatMap(x => x.ids)), skip = L.neutralSet(st), side = L.sideOf(st), ok = m => !m.card && m.amt < 0 && !skip.has(m.cat) && side(m.cat, m.amt) === 'out' && !F.has(m.id) && m.cat !== 'carta', n = L.daysIn(+ym.slice(0, 4), +ym.slice(5)), day = Array(n).fill(0);
+  const ms = L.refMonths(st, shiftYm(now.slice(0, 7), 1)), S = new Set(ms), wd = Array(7).fill(0), wc = Array(7).fill(0), W = d => (new Date(d + 'T12:00').getDay() + 6) % 7, N = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
+  for (const m of st.mv) { if (!ok(m)) continue; const d = L.buyDate(m); if (d.startsWith(ym)) day[+d.slice(8) - 1] -= m.amt; if (S.has(d.slice(0, 7))) wd[W(d)] -= m.amt; }
+  for (const y of ms) for (let i = 1; i <= L.daysIn(+y.slice(0, 4), +y.slice(5)); i++) wc[W(`${y}-${String(i).padStart(2, '0')}`)]++;
+  const wa = wd.map((v, i) => wc[i] ? Math.round(v / wc[i]) : 0), wm = Math.round(wd.reduce((a, b) => a + b, 0) / Math.max(1, wc.reduce((a, b) => a + b, 0))), best = wa.indexOf(Math.max(...wa)), mx = Math.max(1, ...day), bi = day.indexOf(mx), sel = ui.day.startsWith(ym) ? ui.day : '', nov = L.novelty(st, ym), ups = rc().filter(x => x.live && !x.hidden && x.up && x.up.date > L.addMonths(now, -12));
+  const shop = (x, t) => `<li><button class="row" data-act="shop" data-id="${esc(x.k)}"><span class="ci">${ic(cat(x.cat).icon)}</span><span class="t"><b>${esc(x.name || 'Senza descrizione')}</b><small>${t}</small></span><span class="a">${eur(x.v)}</span></button></li>`;
+  return `<div class="gapb">${(y => { ui.year = false; const h = when(); ui.year = y; return h; })(ui.year)}</div>
+    <article><h2>${mx > 1 ? `Il giorno più caro: ${bi + 1} ${monthName(ym)}` : 'Giorno per giorno'}</h2><div class="cal">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}${'<i></i>'.repeat(W(ym + '-01'))}${day.map((v, i) => { const d = `${ym}-${String(i + 1).padStart(2, '0')}`; return `<button data-act="day" data-id="${d}" ${v ? '' : 'disabled'} aria-pressed="${sel === d}" style="--p:${v ? Math.round(12 + Math.sqrt(v / mx) * 88) : 0}%"><b>${i + 1}</b>${v ? `<small>${Math.round(v / 100).toLocaleString('it-IT')}</small>` : ''}</button>`; }).join('')}</div>${sel ? `<h3 class="dsel">${dayName(sel)}</h3><ul class="rows">${st.mv.filter(m => ok(m) && L.buyDate(m) === sel).map(m => mvRow(m)).join('')}</ul>` : '<p class="hint">Tocca un giorno per vedere cosa hai comprato. Le spese ricorrenti non ci sono; dove la banca la scrive, conta la data dell’acquisto.</p>'}</article>
+    ${ms.length ? `<article><h2>${N[best]} è il giorno in cui spendi di più</h2>${rowBars(wa.map((v, i) => ({ name: N[i], icon: '', v, ref: wm })), 0, { quiet: 1, key: `La tacca segna la media di un giorno qualsiasi, ${eur(wm)}` })}<p class="hint">Media dei ${ms.length} mesi più recenti, senza le ricorrenti.</p></article>` : ''}
+    <article><h2>Novità</h2>${nov.fresh.length ? `<h3>Comparsi da poco</h3><ul class="rows">${nov.fresh.slice(0, 6).map(x => shop(x, `Da ${monthName(x.first)}, ${plural(x.n, 'volta', 'volte')}`)).join('')}</ul>` : '<p class="hint">Nessun negozio nuovo negli ultimi due mesi.</p>'}${nov.gone.length ? `<h3>Spariti da almeno due mesi</h3><ul class="rows">${nov.gone.slice(0, 6).map(x => shop(x, `Ultima volta ${shortDate(x.last)} ${x.last.slice(0, 4)}`)).join('')}</ul>` : ''}</article>
+    ${ups.length ? `<article><h2>Prezzi cambiati nell’ultimo anno</h2>${upList(ups)}</article>` : ''}`;
 }
 
 // ---------- grafici ----------
@@ -382,6 +479,37 @@ function bars(el, o) {
   const tip = $('.tip', el); $$('.fm', el).forEach((q, i) => { q.onpointerenter = () => tipAt(tip, X(i), W, `<b>${cap(monthName(d[i].ym))} ${d[i].ym.slice(0, 4)}</b><span><i class="k ${o.inc ? 'in' : 'out'}"></i>${fmt(d[i].v)}</span>${(o.curve?.[i] ?? o.ref) ? `<span><i class="rk"></i>${fmt(o.curve?.[i] ?? o.ref)}</span>` : ''}`); });
   $('svg', el).onpointerleave = () => { tip.hidden = true; };
 }
+function axis(lo, hi, W, Y) { const st0 = niceMax((hi - lo) / 3), o = []; for (let v = Math.ceil(lo / st0) * st0; v <= hi; v += st0) o.push(`<line class="grid" x1="54" x2="${W}" y1="${Y(v)}" y2="${Y(v)}"/><text x="0" y="${Y(v) + 4}">${v < 0 ? '−' : ''}${short(Math.abs(v))}</text>`); return o.join(''); }
+const xLab = (d, i, g) => d.length <= 12 ? MESI[+d[i].ym.slice(5) - 1].slice(0, g > 27 ? 3 : 1) : d.length <= 24 ? (i % 3 === 1 ? MESI[+d[i].ym.slice(5) - 1].slice(0, 3) : '') : d[i].ym.endsWith('-01') ? d[i].ym.slice(0, 4) : '';
+function diverge(el, d, ref) {
+  const W = el.clientWidth, H = 200, t = 8, b = 22, L0 = 54, hi = Math.max(100, ...d.map(x => x.v), ref || 0), lo = Math.min(0, ...d.map(x => x.v), ref || 0), Y = v => t + (hi - v) / (hi - lo) * (H - t - b), g = (W - L0) / d.length, w = Math.min(22, g * .66), X = i => L0 + g * i + g / 2;
+  el.innerHTML = `${ref != null ? `<p class="keys"><span class="rk"></span>Media: <b>${eur0(ref)}</b></p>` : ''}<svg width="${W}" height="${H}" role="img" aria-label="Quanto resta ogni mese">${axis(lo, hi, W, Y)}${d.map((x, i) => `<g class="fm" data-act="gom2" data-id="${x.ym}"><rect class="hit" x="${L0 + g * i}" y="0" width="${g}" height="${H}"/><rect class="${x.v < 0 ? 'bo' : 'bi'}" x="${X(i) - w / 2}" y="${Math.min(Y(0), Y(x.v))}" width="${w}" height="${Math.max(1, Math.abs(Y(x.v) - Y(0)))}" rx="3"/><text x="${X(i)}" y="${H - 6}" text-anchor="middle">${xLab(d, i, g)}</text></g>`).join('')}<line class="base" x1="${L0}" x2="${W}" y1="${Y(0)}" y2="${Y(0)}"/>${ref != null ? refLine(L0, W, Y(ref)) : ''}</svg><div class="tip" hidden></div>`;
+  const tip = $('.tip', el); $$('.fm', el).forEach((n, i) => { n.onpointerenter = () => tipAt(tip, X(i), W, `<b>${cap(monthName(d[i].ym))} ${d[i].ym.slice(0, 4)}</b><span>${eur(d[i].v, 1)}</span>`); }); $('svg', el).onpointerleave = () => { tip.hidden = true; };
+}
+function area(el, d) {
+  if (d.length < 2) { el.innerHTML = '<p class="hint">Servono almeno due mesi.</p>'; return; }
+  const W = el.clientWidth, H = 210, t = 10, b = 22, L0 = 54, hi0 = Math.max(...d.map(x => x.v)), lo0 = Math.min(...d.map(x => x.v)), pad = Math.max(1000, (hi0 - lo0) * .08), hi = hi0 + pad, lo = lo0 >= 0 ? Math.max(0, lo0 - pad) : lo0 - pad, Y = v => t + (hi - v) / (hi - lo) * (H - t - b), X = i => L0 + 4 + i / (d.length - 1) * (W - L0 - 10), P = d.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(x.v).toFixed(1)}`).join(''), avg = d.reduce((s, x) => s + x.v, 0) / d.length, e = d.length - 1, g = (W - L0) / d.length;
+  el.innerHTML = `<p class="keys"><span class="rk"></span>Media del periodo: <b>${eur0(avg)}</b></p><svg class="inc" width="${W}" height="${H}" role="img" aria-label="Saldo a fine mese">${axis(lo, hi, W, Y)}<path class="ar" d="${P}L${X(e)} ${H - b}L${X(0)} ${H - b}Z"/>${refLine(L0, W, Y(avg))}<path class="ln out" d="${P}"/><circle class="dot" cx="${X(e)}" cy="${Y(d[e].v)}" r="4.5"/>${d.map((x, i) => { const l = xLab(d, i, g); return l ? `<text x="${X(i)}" y="${H - 6}" text-anchor="${i === e ? 'end' : 'middle'}">${l}</text>` : ''; }).join('')}<line class="cross" y1="${t}" y2="${H - b}" hidden/></svg><div class="tip" hidden></div>`;
+  const svg = $('svg', el), tip = $('.tip', el), cr = $('.cross', el);
+  svg.onpointermove = svg.onpointerdown = ev => { const i = Math.max(0, Math.min(e, Math.round((ev.clientX - svg.getBoundingClientRect().left - L0 - 4) / (W - L0 - 10) * e))); cr.removeAttribute('hidden'); cr.setAttribute('x1', X(i)); cr.setAttribute('x2', X(i)); tipAt(tip, X(i), W, `<b>Fine ${monthName(d[i].ym)} ${d[i].ym.slice(0, 4)}</b><span>${eur(d[i].v)}</span>`); };
+  svg.onpointerleave = () => { tip.hidden = true; cr.setAttribute('hidden', ''); };
+}
+function stacked(el, d, ref) {
+  const W = el.clientWidth, H = 180, t = 14, b = 22, L0 = 46, max = niceMax(Math.max(...d.map(x => x.b), ref || 0)), Y = v => H - b - Math.max(0, v) / max * (H - t - b), g = (W - L0) / 12, w = Math.min(22, g * .66), X = i => L0 + g * i + g / 2;
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Spesa fissa e variabile per mese">${[.5, 1].map(f => `<line class="grid" x1="${L0}" x2="${W}" y1="${Y(max * f)}" y2="${Y(max * f)}"/><text x="0" y="${Y(max * f) + 4}">${short(max * f)}</text>`).join('')}${d.map((x, i) => `<g class="fm ${!ui.year && x.ym === ui.ym ? 'sel' : ''}" data-act="gom2" data-id="${x.ym}"><rect class="hit" x="${L0 + g * i}" y="0" width="${g}" height="${H}"/>${x.a > 0 ? `<rect class="bf" x="${X(i) - w / 2}" y="${Y(x.a)}" width="${w}" height="${H - b - Y(x.a)}"/>` : ''}${x.b - x.a > 0 ? `<rect class="bo" x="${X(i) - w / 2}" y="${Y(x.b)}" width="${w}" height="${Math.max(0, Y(x.a) - Y(x.b) - (x.a > 0 ? 2 : 0))}" rx="2"/>` : ''}<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${xLab(d, i, g)}</text></g>`).join('')}<line class="base" x1="${L0}" x2="${W}" y1="${H - b}" y2="${H - b}"/>${ref ? refLine(L0, W, Y(ref)) : ''}</svg><div class="tip" hidden></div>`;
+  const tip = $('.tip', el); $$('.fm', el).forEach((n, i) => { n.onpointerenter = () => tipAt(tip, X(i), W, `<b>${cap(monthName(d[i].ym))}</b><span><i class="k fx"></i>${eur(d[i].a)}</span><span><i class="k out"></i>${eur(d[i].b - d[i].a)}</span>`); }); $('svg', el).onpointerleave = () => { tip.hidden = true; };
+}
+// Flusso: entrate a sinistra, uscite e risparmio a destra
+function sankey(el, t) {
+  const pick = (o, n) => { const l = Object.entries(o).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: k, n: cat(k).name, v })), r = l.slice(n); return r.length > 1 ? [...l.slice(0, n), { n: 'Altre', v: r.reduce((s, x) => s + x.v, 0) }] : l; };
+  const A = pick(t.inBy, 4), B = pick(t.by, 8), a = A.reduce((s, x) => s + x.v, 0), b = B.reduce((s, x) => s + x.v, 0); if (a >= b) { if (a - b > 0) B.push({ n: 'Resta', v: a - b, c: 'sv' }); } else A.push({ n: 'Dal saldo', v: b - a, c: 'sl' });
+  const T = Math.max(a, b), W = el.clientWidth, S = 230 / T, G = 34, hgt = l => l.reduce((s, x) => s + Math.max(G, x.v * S + 6), 0), H = Math.max(240, hgt(A), hgt(B)) + 8, mx = W * .47, mw = 10, my = (H - 230) / 2;
+  const place = l => { let y = (H - hgt(l)) / 2; return l.map(x => { const h = Math.max(2, x.v * S), box = Math.max(G, x.v * S + 6), q = { ...x, h, y: y + (box - h) / 2, m: y + box / 2 }; y += box; return q; }); };
+  const rib = (x1, y1, x2, y2, h, c) => { const m = (x1 + x2) / 2; return `<path class="rb ${c}" d="M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}V${y2 + h}C${m} ${y2 + h} ${m} ${y1 + h} ${x1} ${y1 + h}Z"/>`; };
+  let ya = my, yb = my; const la = place(A), lb = place(B), hit = x => x.id ? `data-act="${x.id === L.TODO ? 'todo' : 'cat'}" data-id="${esc(x.id)}" class="tapn"` : '', txt = (x, X0, an) => `<text class="sk" x="${X0}" y="${x.m - 2}" text-anchor="${an}">${esc(x.n.length > 19 ? x.n.slice(0, 18) + '…' : x.n)}</text><text class="sk v" x="${X0}" y="${x.m + 13}" text-anchor="${an}">${eur0(x.v)}</text>`;
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Dalle entrate alle uscite">${la.map(x => { const s = rib(8, x.y, mx, ya, x.h, x.c || 'in'); ya += x.v * S; return s; }).join('')}${lb.map(x => { const s = rib(mx + mw, yb, W - 8, x.y, x.h, x.c || 'ou'); yb += x.v * S; return s; }).join('')}<rect class="nd" x="${mx}" y="${my}" width="${mw}" height="230" rx="2"/>
+    ${la.map(x => `<g ${hit(x)}><rect class="hit" x="0" y="${x.m - 17}" width="${mx}" height="34"/><rect class="n${x.c || 'in'}" x="0" y="${x.y}" width="8" height="${x.h}"/>${txt(x, 14, 'start')}</g>`).join('')}${lb.map(x => `<g ${hit(x)}><rect class="hit" x="${mx + mw}" y="${x.m - 17}" width="${W - mx - mw}" height="34"/><rect class="n${x.c || 'ou'}" x="${W - 8}" y="${x.y}" width="8" height="${x.h}"/>${txt(x, W - 14, 'end')}</g>`).join('')}</svg>`;
+}
 function flow(el, avg) {
   const ms = flowMonths(), d = ms.map(m => L.totals(st, m)), W = el.clientWidth, H = 180, t = 20, b = 24, max = niceMax(Math.max(...d.map(x => Math.max(x.in, x.out)), avg?.in || 0, avg?.out || 0)), L0 = 46, g = (W - L0) / ms.length, w = Math.min(18, (g - 6) / 2), Y = v => H - b - Math.max(0, v) / max * (H - t - b);
   const bar = (x, v, c) => { const y = Y(v), h = H - b - y; if (h < .5) return ''; const r = Math.min(4, h); return `<path class="${c}" d="M${x} ${H - b}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${H - b}Z"/>`; };
@@ -407,7 +535,6 @@ function confirmBox(title, text, yes, fn) {
   const d = sheet(title, `<p>${esc(text)}</p><div class="two"><button class="btn" data-act="close">Annulla</button><button class="btn danger" id="yes">${esc(yes)}</button></div>`, 'small');
   $('#yes', d).onclick = () => { d.close(); fn(); };
 }
-const fmtTyped = s => { if (!s) return '0'; const [a, b] = s.split(','); return Number(a || 0).toLocaleString('it-IT', { useGrouping: 'always' }) + (b != null ? ',' + b : ''); };
 const toTyped = c => { const s = (Math.abs(c) / 100).toFixed(2).replace('.', ','); return s.replace(/,00$/, ''); };
 
 // Scheda di un movimento: importo e data vengono dalla banca e non si toccano.
@@ -418,7 +545,7 @@ function moveSheet(m) {
     <label class="lab">Descrizione<input id="desc" value="${esc(m.desc)}" maxlength="80" autocomplete="off" enterkeyhint="done"></label>
     ${m.raw && m.raw !== m.desc ? `<p class="hint raw">${esc(m.raw)}</p>` : ''}
     <div class="two"><button class="btn tagb" id="tb">${ic('tag')}${m.tags ? esc(m.tags.join(', ')) : 'Tag'}</button>${kin > 1 ? `<button class="btn tagb" id="kb">${ic('layers')}Simili (${kin})</button>` : ''}</div>
-    ${m.card ? `<p class="hint">Addebito della carta, dettagliato in ${plural(items, 'spesa', 'spese')}: nelle analisi conta solo la parte che manca.</p>` : `${kin > 1 ? `<button class="btn" id="ab">${ic('chart-column')}Andamento di questo ${neg ? 'negozio' : 'accredito'}</button>` : ''}<h3>Categoria${m.cat === L.TODO ? ', da scegliere' : ''}</h3>${catGrid(neg, { cur: m.cat, sug: m.cat === L.TODO && !L.isVague(m.raw || m.desc) ? L.hint(st, m.raw || m.desc, m.amt) : '' })}`}
+    ${m.card ? `<p class="hint">Addebito della carta, dettagliato in ${plural(items, 'spesa', 'spese')}: nelle analisi conta solo la parte che manca.</p>` : `${kin > 1 ? `<button class="btn" id="ab">${ic('chart-column')}Andamento di questa voce</button>` : ''}<h3>Categoria${m.cat === L.TODO ? ', da scegliere' : ''}</h3>${catGrid(neg, { cur: m.cat, sug: m.cat === L.TODO && !L.isVague(m.raw || m.desc) ? L.hint(st, m.raw || m.desc, m.amt) : '' })}`}
     <button class="btn delb" id="del">${ic('trash-2')}Elimina movimento</button>`, 'full');
   const live = () => st.mv.find(x => x.id === m.id);
   const saveDesc = () => { const v = $('#desc', d).value.trim(), x = live(); if (x && v && v !== x.desc) { snap(); x.desc = v; commit('Descrizione aggiornata', true); } };
@@ -434,84 +561,8 @@ function moveSheet(m) {
     if (e.target.closest('#del')) confirmBox('Eliminare il movimento?', m.src === 'imp' ? 'È un movimento della banca: il saldo cambierà e non coinciderà più con quello reale.' : 'Verrà tolto dall’app.', 'Elimina', () => { d.close(); delMv(m); });
   });
 }
-// Ricorrenti: tastiera da POS.
-function entry({ mv, rec }) {
-  const o = mv || rec || {}, isRec = rec !== undefined, exists = !!o.id;
-  const f = { typed: o.amt ? toTyped(o.amt) : '', neg: o.amt ? o.amt < 0 : true, cat: o.cat || L.TODO, tags: [...(o.tags || [])], touched: exists && o.cat !== L.TODO, fresh: exists };
-  const kin = exists && !isRec && !o.card ? st.mv.filter(m => !m.card && L.groupKey(m) === L.groupKey(o)).length : 0, items = o.card ? st.mv.filter(m => m.stm === o.card).length : 0;
-  const d = sheet(exists ? (isRec ? 'Modifica ricorrente' : 'Modifica movimento') : (isRec ? 'Nuova ricorrente' : 'Nuovo movimento'), `
-    <div class="lcd"><div id="seg"></div><output id="amt"></output></div>
-    <div class="two f"><label>Descrizione<input id="desc" value="${esc(o.desc || '')}" placeholder="Es. Bar, benzina" autocomplete="off" maxlength="80" enterkeyhint="done"></label>
-    <label>${isRec ? 'Prima scadenza' : 'Data'}<input id="date" type="date" value="${o.start || o.date || (!ui.year && ui.ym < now.slice(0, 7) && !isRec ? now : now)}"></label></div>
-    ${isRec ? `<div class="two f"><label>Frequenza<select id="freq">${Object.entries(L.FREQ).map(([k, v]) => `<option value="${k}" ${(o.freq || 'm1') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>Ultima scadenza (facoltativa)<input id="end" type="date" value="${o.end || ''}"></label></div>` : ''}
-    <div class="chips" id="chips"></div>
-    ${isRec ? '' : '<div class="two" id="ex"></div>'}
-    ${items ? `<p class="hint">Addebito della carta, dettagliato in ${plural(items, 'spesa', 'spese')}: conta solo la parte che manca.</p>` : ''}
-    ${o.raw && o.raw !== o.desc ? `<p class="hint raw">Dalla banca: ${esc(o.raw)}</p>` : ''}
-    <div class="pad"><button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button class="kx" data-k="x" aria-label="${exists ? 'Elimina' : 'Chiudi'}">${ic(exists ? 'trash-2' : 'x')}</button>
-    <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button class="kc" data-k="c" aria-label="Cancella ultima cifra">${ic('delete')}</button>
-    <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button class="kv" data-k="v">${ic('check')}Salva</button>
-    <button data-k="00">00</button><button data-k="0">0</button><button data-k=",">,</button></div>
-    ${isRec && exists ? `<button class="btn" id="pause">${o.paused ? 'Riattiva' : 'Metti in pausa'}</button>` : ''}`, 'entry');
-  const draw = () => {
-    $('#seg', d).innerHTML = seg('kind', [['out', 'Spesa'], ['in', 'Entrata']], f.neg ? 'out' : 'in');
-    $('#amt', d).textContent = (!f.typed ? '' : f.neg ? '−' : '+') + fmtTyped(f.typed) + ' €';
-    const cs = catsFor(f.neg, L.TODO).sort((a, b) => (b.id === L.TODO) - (a.id === L.TODO)); if (!cs.some(c => c.id === f.cat)) f.cat = L.TODO;
-    const x = $('#chips', d).scrollLeft;
-    $('#chips', d).innerHTML = cs.map(c => `<button type="button" data-c="${esc(c.id)}" aria-pressed="${c.id === f.cat}">${ic(c.icon)}<span>${esc(c.name)}</span></button>`).join('');
-    $('#chips', d).scrollLeft = x;
-    if (!isRec) $('#ex', d).innerHTML = `<button class="btn tagb" id="tb">${ic('tag')}${f.tags.length ? esc(f.tags.join(', ')) : 'Tag'}</button>${kin > 1 ? `<button class="btn tagb" id="kb">${ic('layers')}Tutti e ${kin}</button>` : ''}`;
-  };
-  draw(); $('#chips [aria-pressed=true]', d)?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  const key = k => {
-    if (k === 'x') { if (!exists) return d.close(); d.close(); return isRec ? delRec(o) : delMv(o); }
-    if (k === 'v') return ok();
-    if (f.fresh && k !== 'c') f.typed = ''; f.fresh = false;
-    if (k === 'c') f.typed = f.typed.slice(0, -1);
-    else if (k === ',') { if (!f.typed.includes(',')) f.typed = (f.typed || '0') + ','; }
-    else for (const ch of k) { const [a, b] = f.typed.split(','); if (b != null ? b.length < 2 : a.length < 7) f.typed = f.typed === '0' ? ch : (f.typed || ch !== '0' ? f.typed + ch : '0'); }
-    draw();
-  };
-  const ok = () => {
-    const c = L.parseAmount(f.typed.replace(/,$/, '') || '0'), date = $('#date', d).value, desc = $('#desc', d).value.trim();
-    if (!c) return toast('Scrivi un importo prima di salvare.');
-    if (!date) return toast('Scegli una data.');
-    const amt = f.neg ? -c : c; snap();
-    if (isRec) {
-      const freq = $('#freq', d).value, end = $('#end', d).value || null;
-      if (end && end < date) return toast('L’ultima scadenza viene prima della prima.');
-      if (exists) { const r = st.rec.find(r => r.id === o.id); if (r.start !== date || r.freq !== freq) r.last = r.last && now; Object.assign(r, { amt, desc: desc || cat(f.cat).name, cat: f.cat, start: date, freq, end }); }
-      else st.rec.push({ id: L.uid(), desc: desc || cat(f.cat).name, amt, cat: f.cat, freq, start: date, end, last: null });
-      const n = L.postRecurring(st, now); d.close(); return commit(n ? `Ricorrente salvata, ${plural(n, 'movimento registrato', 'movimenti registrati')}` : 'Ricorrente salvata', true);
-    }
-    let same = null;
-    if (exists) {
-      const m = st.mv.find(m => m.id === o.id), t = m.raw || desc, ch = m.cat !== f.cat;
-      if (ch && f.cat !== L.TODO) learn(t, amt, f.cat);
-      Object.assign(m, { amt, date, desc, cat: f.cat }); if (f.tags.length) m.tags = f.tags; else delete m.tags;
-      if (ch && f.cat !== L.TODO && !L.isVague(t)) { const k = L.groupKey(m), ids = st.mv.filter(x => x.cat === L.TODO && !x.card && L.groupKey(x) === k).map(x => x.id); if (ids.length) same = { ids, cat: f.cat }; }
-    } else { const m = { id: L.uid(), date, amt, desc, cat: f.cat, src: 'man' }; if (f.tags.length) m.tags = f.tags; st.mv.push(m); if (f.picked && desc) learn(desc, amt, f.cat); }
-    if (same) { d.close(); commit(); return toast('Movimento aggiornato', false, [`Anche gli altri ${same.ids.length}`, () => { snap(); L.assign(st, same.ids, { cat: same.cat }); commit(`${plural(same.ids.length, 'movimento', 'movimenti')} in ${cat(same.cat).name}`, true); }]); }
-    d.close(); commit(exists ? 'Movimento aggiornato' : `${f.neg ? 'Spesa' : 'Entrata'} salvata: ${eur(c)}`, true);
-  };
-  d.addEventListener('click', e => {
-    const k = e.target.closest('[data-k]'), c = e.target.closest('[data-c]'), s = e.target.closest('[data-act=kind]');
-    if (k) key(k.dataset.k);
-    if (e.target.closest('#tb')) tagPicker(f.tags, t => { f.tags = t; draw(); });
-    if (e.target.closest('#kb')) { d.close(); groupSheet(L.groupKey(o), true); }
-    if (c) { f.cat = c.dataset.c; f.touched = f.picked = true; draw(); }
-    if (s) { f.neg = s.dataset.id === 'out'; draw(); }
-  });
-  d.addEventListener('keydown', e => {
-    if (e.target.matches('input,select')) { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } return; }
-    if (/^\d$/.test(e.key)) key(e.key); else if (e.key === ',' || e.key === '.') key(','); else if (e.key === 'Backspace') key('c'); else if (e.key === 'Enter' && !e.target.matches('button')) key('v');
-  });
-  $('#desc', d).oninput = e => { if (!f.touched) { f.cat = L.guessCat(st, e.target.value, f.neg ? -1 : 1); draw(); $('#chips [aria-pressed=true]', d)?.scrollIntoView({ inline: 'center', block: 'nearest' }); } };
-  if (isRec && exists) $('#pause', d).onclick = () => { snap(); const r = st.rec.find(r => r.id === o.id); r.paused = !r.paused; if (!r.paused) r.last = now; d.close(); commit(r.paused ? 'Ricorrente in pausa' : 'Ricorrente riattivata', true); };
-}
 function learn(desc, amt, c) { if (!L.isVague(desc)) st.learned[L.ruleKey(desc, amt)] = c; }
 function delMv(m) { snap(); st.mv = st.mv.filter(x => x.id !== m.id); commit('Movimento eliminato', true); }
-function delRec(r) { snap(); st.rec = st.rec.filter(x => x.id !== r.id); commit('Ricorrente eliminata. I movimenti già registrati restano.', true); }
 
 function budgetsSheet() {
   const US = L.usual(st, now.slice(0, 7));
@@ -538,7 +589,7 @@ function catEdit(id) {
   $('#ok', d).onclick = () => { const name = $('#cn', d).value.trim(); if (!name) return toast('Dai un nome alla categoria.'); snap(); if (id) Object.assign(st.cats.find(x => x.id === id), { name, icon }); else st.cats.splice(st.cats.findIndex(x => x.id === 'altro'), 0, { id: 'c' + L.uid(), name, icon, kind }); d.close(); commit('Categoria salvata', true); };
   if (id) $('#del', d).onclick = () => {
     snap(); const to = c.kind === 'in' ? 'altre-entrate' : 'altro'; st.cats = st.cats.filter(x => x.id !== id);
-    for (const x of [...st.mv, ...st.rec]) if (x.cat === id) x.cat = to; delete st.budgets[id]; for (const k in st.learned) if (st.learned[k] === id) delete st.learned[k];
+    for (const x of st.mv) if (x.cat === id) x.cat = to; delete st.budgets[id]; for (const k in st.learned) if (st.learned[k] === id) delete st.learned[k];
     if (ui.cat === id) ui.cat = ''; d.close(); commit(`Categoria eliminata, i suoi movimenti sono in ${cat(to).name}`, true);
   };
 }
@@ -630,6 +681,8 @@ async function importFile(file) {
       const on = rows.filter(r => r.on); snap();
       if (st.demo) { st = L.blank(); for (const r of rows) r.dupId = null; }
       if (isCard) L.addStatement(st, stm(), rows); else { for (const r of on) st.mv.push(L.newMove(r, 'imp')); L.linkStatements(st); }
+      const again = isCard ? [] : on.filter(r => r.cat === L.TODO).map(r => r.raw);
+      if (!isCard && L.relearn(st)) for (const m of st.mv) if (m.cat === L.TODO && again.includes(m.raw)) m.cat = L.guessCat(st, m.raw, m.amt);
       for (const r of rows) if (r.taught && r.cat !== L.TODO) learn(r.raw, r.amt, r.cat);
       const last = on.reduce((m, r) => r.date > m ? r.date : m, ''); d.close(); go('home', { ym: last.slice(0, 7), year: false }); commit(`${plural(on.length, 'movimento importato', 'movimenti importati')}`, true);
     }
@@ -650,7 +703,7 @@ async function backup() { const s = { ...st, lastBackup: now }; if (await giveFi
 async function restore(f) {
   let n = null; try { n = L.validate(JSON.parse(await f.text())); } catch { /* sotto */ }
   if (!n) return toast('Questo file non è un backup di Mon€yPo$.');
-  confirmBox('Ripristinare il backup?', `Contiene ${plural(n.mv.length, 'movimento', 'movimenti')} e sostituisce tutto quello che c’è ora nell’app.`, 'Ripristina', () => { snap(); st = n; theme(st.theme); L.postRecurring(st, now); commit('Backup ripristinato', true); });
+  confirmBox('Ripristinare il backup?', `Contiene ${plural(n.mv.length, 'movimento', 'movimenti')} e sostituisce tutto quello che c’è ora nell’app.`, 'Ripristina', () => { snap(); st = n; theme(st.theme); commit('Backup ripristinato', true); });
 }
 
 // ---------- comandi ----------
@@ -676,20 +729,21 @@ const ACT = {
   selday: id => { const f = filtered().filter(m => m.date === id), all = f.every(m => ui.sel.has(m.id)); for (const m of f) ui.sel[all ? 'delete' : 'add'](m.id); render(); },
   selcat: () => ui.sel.size ? catPick(ui.sel) : toast('Seleziona almeno un movimento.'),
   seltag: () => ui.sel.size ? tagPicker([], t => { if (!t.length) return; const n = ui.sel.size; snap(); L.assign(st, [...ui.sel], { tags: t }); endSel(); commit(`Tag aggiunti a ${plural(n, 'movimento', 'movimenti')}`, true); }) : toast('Seleziona almeno un movimento.'),
-  edit: id => moveSheet(st.mv.find(m => m.id === id)), rec: id => entry({ rec: id ? st.rec.find(r => r.id === id) : null }),
+  edit: id => moveSheet(st.mv.find(m => m.id === id)), rec: id => recSheet(id), addrec: addRec, fixed: () => { closeTop(); go('fixed'); }, budget: () => go('budget'), an: id => { ui.an = id; render(); }, map: id => { ui.map = id; render(); }, sal: id => { ui.sal = +id; render(); }, day: id => { ui.day = ui.day === id ? '' : id; render(); },
+  cell: id => { const [c, y] = id.split('|'); ui.ym = y.length === 7 ? y : `${y}-${y === now.slice(0, 4) ? now.slice(5, 7) : '12'}`; ui.year = y.length === 4; openDetail('cat', c); },
   close: closeTop, undo: () => { if (undo) { st = L.validate(JSON.parse(undo)); undo = null; theme(st.theme); $('#toast').hidden = true; commit('Annullato'); } },
-  prev: () => step(-1), next: () => step(1), mode: id => { ui.year = id === 'y'; if (ui.span !== 'a') ui.span = ui.year ? 'y' : 'm'; render(); }, gom: id => { ui.ym = id; ui.year = false; ui.span = 'm'; render(); },
+  prev: () => step(-1), next: () => step(1), mode: id => { ui.year = id === 'y'; if (ui.span !== 'a') ui.span = ui.year ? 'y' : 'm'; render(); }, gom2: id => { ui.ym = id; ui.year = false; ui.an = 'p'; render(); }, gom: id => { ui.ym = id; ui.year = false; ui.span = 'm'; render(); },
   morelist: () => { ui.limit += 80; $('#lb').innerHTML = listBody(); keep(); },
   import: () => { closeTop(); pickFile('', importFiles, true); }, budgets: budgetsSheet, opening: openingSheet, cats: catsSheet, backup, csv: () => giveFile(`moneypos-movimenti-${now}.csv`, 'text/csv', L.toCSV(st)),
   restore: () => pickFile('', restore), demo: () => { snap(); st = L.demo(now); $('#toast').hidden = true; commit(); },
   'wipe-demo': () => { st = L.blank(); undo = null; commit('Dati di esempio rimossi'); },
-  wipe: () => confirmBox('Cancellare tutto?', 'Movimenti, budget, ricorrenti e categorie verranno eliminati da questo telefono. Se non hai un backup non potrai recuperarli.', 'Cancella tutto', () => { st = L.blank(); undo = null; theme('auto'); go('home'); commit('Tutto cancellato'); }),
+  wipe: () => confirmBox('Cancellare tutto?', 'Movimenti, budget e categorie verranno eliminati da questo telefono. Se non hai un backup non potrai recuperarli.', 'Cancella tutto', () => { st = L.blank(); undo = null; theme('auto'); go('home'); commit('Tutto cancellato'); }),
 };
 const step = n => { ui.ym = shiftYm(ui.ym, ui.year && ui.tab !== 'budget' ? 12 * n : n); ui.limit = 80; render(); };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b.dataset.id); });
 document.addEventListener('input', e => { if (e.target.id === 'q') { ui.q = e.target.value; ui.limit = 80; $('#lb').innerHTML = listBody(); keep(); } });
 document.addEventListener('change', e => { if (e.target.id === 'fk') ui.kind = e.target.value; else if (e.target.id === 'fc') ui.cat = e.target.value; else if (e.target.id === 'ft') ui.tag = e.target.value; else if (e.target.id === 'fa') ui.from = e.target.value; else if (e.target.id === 'fb') ui.to = e.target.value; else return; ui.limit = 80; $('#lb').innerHTML = listBody(); keep(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && st && L.today() !== now) { const wasCur = ui.ym === now.slice(0, 7); now = L.today(); if (wasCur) ui.ym = now.slice(0, 7); if (L.postRecurring(st, now)) commit(); else render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && st && L.today() !== now) { const wasCur = ui.ym === now.slice(0, 7); now = L.today(); if (wasCur) ui.ym = now.slice(0, 7); render(); } });
 // Tasto indietro di Android: chiude la finestra o torna al riepilogo.
 window.appBack = () => { if (closeTop()) return true; if (ui.sel) { ACT.selend(); return true; } if ((HX.s?.i || 0) > 0) { HX.back(); return true; } return false; };
 window.addEventListener('popstate', e => popped(e.state));
@@ -698,7 +752,7 @@ try { history.scrollRestoration = 'manual'; const s = history.state; history.rep
 (async () => {
   try { st = await Store.load(); }
   catch { $('#app').innerHTML = `<header class="top"><div class="bar"><span class="sq"></span><h1>Mon€yPo$</h1><span class="sq"></span></div></header><section class="body stackb"><h2>Non riesco ad aprire i dati salvati</h2><p class="hint">Chiudi e riapri l’app. Se succede ancora, ripristina l’ultimo backup.</p><button class="btn main" id="rb">Ripristina un backup</button></section>`; st = L.blank(); $('#rb').onclick = () => pickFile('', restore); return; }
-  theme(st.theme); if (L.postRecurring(st, now)) Store.save(st).catch(() => {});
+  theme(st.theme); L.setOwn(st);
   if (HX.s?.ui) { Object.assign(ui, HX.s.ui); if (ui.tab === 'detail' && !what(ui.d)) ui.tab = 'home'; }
   render();
   if (PWA && 'serviceWorker' in navigator && !window.Android) {
